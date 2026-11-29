@@ -2502,6 +2502,7 @@ function repoTools() {
     { label: f ? `Download “${baseName(f)}” as ZIP` : 'Download repo as ZIP', sub: 'Save to Files, then open it in Textastic', icon: 'download', fn: () => downloadZip(f) },
     ...(S.byPath.has('app.json') && S.byPath.has('tools/publish.mjs') ? [{ label: 'Release to the stores', sub: 'Listing, screenshots, TestFlight, Google Play', icon: 'game', fn: showRelease }] : []),
     { label: 'Brief for AI', sub: 'Your process and this repo, to start a chat with', icon: 'text', fn: showBrief },
+    { label: 'Rename repository', sub: 'Keeps its history; can keep the old web address working', icon: 'move', fn: renameRepo },
     { label: 'Releases', sub: 'Tag versions with notes', icon: 'tag', fn: showReleases },
     { label: 'Make a copy', sub: 'A new repo with these files', icon: 'copy', fn: copyRepo },
     { label: 'GitHub Pages', icon: 'globe', fn: showPages },
@@ -3650,20 +3651,30 @@ async function convertGame(a, g) {
       const at = `${login}/${oldName}`;
       // a conversion restarted after the rename starts from the private repo itself: never write the redirect there
       if (at.toLowerCase() === g.src.toLowerCase()) return 'skipped: run from the original repository to set this up';
-      const have = await repoExists(at);
-      if (!have || have.full_name.toLowerCase() !== at.toLowerCase()) {
-        await gh('/user/repos', { method: 'POST', body: JSON.stringify({ name: oldName, private: false, auto_init: true, description: `${g.name} has moved to ${site}`, homepage: site, has_issues: false, has_wiki: false, has_projects: false }) });
-        for (let i = 0; i < 20; i++) { try { await gh(`/repos/${at}/git/ref/heads/main`); break; } catch { await sleep(1000); } }
-      }
-      const page = `<!doctype html>
+      await makeRedirectRepo(at, g.name, site, g.full);
+    }]] : [])
+  ], () => finishGame(g, ctx, $('#cv-steps')));
+}
+
+// A small public repository at an old name whose website sends visitors to the new address (keeping the rest of the
+// path). carry: also bring the visitor's saved games (localStorage) along, for a game that moved to another site.
+async function makeRedirectRepo(at, name, site, carry, keepPath = carry) {
+  const [owner, oldName] = at.split('/');
+  const have = await repoExists(at);
+  if (!have || have.full_name.toLowerCase() !== at.toLowerCase()) {
+    const body = JSON.stringify({ name: oldName, private: false, auto_init: true, description: `${name} has moved to ${site}`, homepage: site, has_issues: false, has_wiki: false, has_projects: false });
+    await gh(owner.toLowerCase() === S.user.login.toLowerCase() ? '/user/repos' : `/orgs/${owner}/repos`, { method: 'POST', body });
+    for (let i = 0; i < 20; i++) { try { await gh(`/repos/${at}/git/ref/heads/main`); break; } catch { await sleep(1000); } }
+  }
+  const page = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<title>${esc(g.name)} has moved</title><link rel="canonical" href="${esc(site)}">
+<title>${esc(name)} has moved</title><link rel="canonical" href="${esc(site)}">
 <script>
 (function () {
-  var to = ${JSON.stringify(site)}, base = ${JSON.stringify('/' + oldName.toLowerCase() + '/')}, carry = ${g.full ? 'true' : 'false'}, hash = location.hash;
+  var to = ${JSON.stringify(site)}, base = ${JSON.stringify('/' + oldName.toLowerCase() + '/')}, carry = ${carry ? 'true' : 'false'}, hash = location.hash;
   var p = location.pathname, rest = p.toLowerCase().indexOf(base) === 0 ? p.slice(base.length) : '';
+  if (${keepPath ? 'true' : 'false'}) to += rest.replace(/^index\\.html$/, '') + location.search;
   if (carry) {
-    to += rest.replace(/^index\\.html$/, '') + location.search;
     // bring the saved games along; the game keeps any it already has at the new address
     try { var o = {}, n = 0; for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); o[k] = localStorage.getItem(k); n++; }
       var s = JSON.stringify(o); if (n && s.length < 1500000) hash = '#gm-saves=' + encodeURIComponent(btoa(unescape(encodeURIComponent(s)))); } catch (e) {}
@@ -3671,13 +3682,77 @@ async function convertGame(a, g) {
   location.replace(to + hash);
 })();
 <\/script></head>
-<body style="font:17px system-ui;padding:40px 24px;text-align:center"><p>${esc(g.name)} has moved to <a href="${esc(site)}">${esc(site)}</a>.</p></body></html>
+<body style="font:17px system-ui;padding:40px 24px;text-align:center"><p>${esc(name)} has moved to <a href="${esc(site)}">${esc(site)}</a>.</p></body></html>
 `;
-      await commitTexts(at, 'main', { 'index.html': page, '404.html': page, 'README.md': `# ${g.name}\n\n${g.name} has moved to ${site}\n` }, 'Point to the new address');
-      try { await gh(`/repos/${at}/pages`, { method: 'POST', body: JSON.stringify({ build_type: 'legacy', source: { branch: 'main', path: '/' } }) }); }
-      catch (e) { if (e.status !== 409) throw e; }
-    }]] : [])
-  ], () => finishGame(g, ctx, $('#cv-steps')));
+  await commitTexts(at, 'main', { 'index.html': page, '404.html': page, 'README.md': `# ${name}\n\n${name} has moved to ${site}\n` }, 'Point to the new address');
+  try { await gh(`/repos/${at}/pages`, { method: 'POST', body: JSON.stringify({ build_type: 'legacy', source: { branch: 'main', path: '/' } }) }); }
+  catch (e) { if (e.status !== 409) throw e; }
+}
+
+/* ---- Rename a repository ---- */
+// GitHub forwards the repository's own address after a rename, but not its website: the site moves to the new name
+// and the old address stops working. A studio release repository is also what its private repository publishes to.
+async function renameRepo() {
+  const r = S.repo, owner = r.owner.login, oldName = r.name, oldFull = r.full_name;
+  if (r.permissions && !r.permissions.admin) return toast('Only an admin of this repository can rename it', 'err');
+  let pages = null; try { pages = await gh(`/repos/${oldFull}/pages`); } catch {}
+  const site = pages && !pages.cname;   // a custom domain keeps its address
+  const isRelease = S.byPath.has('app/app.json') && S.byPath.has('.github/workflows/ios.yml');
+  const isSource = S.byPath.has('tools/publish.mjs') && S.byPath.has('app.json');
+  const notes = [];
+  if (site) notes.push(`Its website moves from ${pagesUrlFor(owner, oldName)} to the new name, and the old address stops working unless you keep it below.`);
+  if (pages?.cname) notes.push(`Its website stays at ${pages.cname}.`);
+  if (isRelease) notes.push(`This is a game's release repository: GitMobile points the game's private repository at the new name.${pages?.cname ? '' : ' Any store listing whose support or privacy link uses the old address needs updating, or keep the old address below.'}`);
+  if (isSource) notes.push('This is a game\'s private repository: its release repository and website don\'t change.');
+  openSheet(`<div class="sh-title">Rename ${esc(oldName)}</div>
+    <div style="padding:0 10px 8px">
+      <div class="card" style="margin:0 0 8px"><div class="pathin"><label for="rn-name">New name</label><input id="rn-name" value="${esc(oldName)}" autocapitalize="off" autocorrect="off" spellcheck="false"></div></div>
+      <div class="hint" id="rn-hint" style="margin:0 2px 8px"></div>
+      ${notes.map(n => `<div class="hint" style="margin:0 2px 8px">${esc(n)}</div>`).join('')}
+      ${site ? `<label class="tog" style="padding-left:2px"><input type="checkbox" id="rn-redirect" checked><span><b>Keep the old address working</b><small>Makes a small public repository called ${esc(oldName)} whose page sends visitors to the new address. (GitHub then stops forwarding the old repository name, which GitMobile doesn't need.)</small></span></label>` : ''}
+      <button class="btn" id="rn-go" style="margin:8px 0 0" disabled>${ic('move')}Rename</button>
+    </div>`);
+  const input = $('#rn-name');
+  const check = () => {
+    const v = input.value.trim(); let m = '', ok = false;
+    if (!v || v === oldName) m = 'Type the new name.';
+    else if (!/^[A-Za-z0-9._-]{1,100}$/.test(v) || /^\.+$/.test(v)) m = 'Use letters, numbers, dots, dashes and underscores.';
+    else if (v.toLowerCase() !== oldName.toLowerCase() && S.repos.some(x => x.owner.login === owner && x.name.toLowerCase() === v.toLowerCase())) m = `There's already a repository called ${v}.`;
+    else { ok = true; m = `${owner}/${oldName} → ${owner}/${v}`; }
+    $('#rn-hint').textContent = m; $('#rn-hint').className = 'hint' + (ok || m === 'Type the new name.' ? '' : ' bad'); $('#rn-go').disabled = !ok;
+  };
+  input.oninput = check; check(); setTimeout(() => { input.focus(); input.select(); }, 100);
+  $('#rn-go').onclick = async () => {
+    const newName = input.value.trim(), newFull = `${owner}/${newName}`, keep = !!$('#rn-redirect')?.checked;
+    const b = $('#rn-go'); b.disabled = true; b.innerHTML = '<div class="spin"></div>Renaming';
+    const done = [];
+    try {
+      const renamed = await gh(`/repos/${oldFull}`, { method: 'PATCH', body: JSON.stringify({ name: newName }) });
+      done.push('Renamed');
+      // GitMobile's own notes about this repository follow it
+      for (const k of ['gm_brief_ask_', 'gm_check_']) { const v = lsGet(k + oldFull); if (v != null) { lsSet(k + newFull, v); localStorage.removeItem(k + oldFull); } }
+      if (isRelease) {
+        let n = 0;
+        try {
+          const mine = await gh('/user/repos?per_page=100&affiliation=owner&visibility=private');
+          for (const x of mine) { try { const v = await gh(`/repos/${x.full_name}/actions/variables/RELEASE_REPO`); if (v.value.toLowerCase() === oldFull.toLowerCase()) { await putVariable(x.full_name, 'RELEASE_REPO', newFull); n++; } } catch {} }
+        } catch {}
+        done.push(n ? `relinked ${n} private repo${n > 1 ? 's' : ''}` : 'no private repo was linked to it');
+      }
+      if (site && pages.build_type !== 'workflow') { try { await gh(`/repos/${newFull}/pages/builds`, { method: 'POST' }); } catch {} }
+      if (keep) {
+        b.innerHTML = '<div class="spin"></div>Keeping the old address';
+        try { await makeRedirectRepo(oldFull, newName, pagesUrlFor(owner, newName), false, true); done.push('the old address now forwards'); }
+        catch (e) { done.push(`couldn't keep the old address (${e.message})`); }
+      }
+      closeSheet(); toast(done.join(', '), 'ok');
+      S.repos = [];
+      await openRepo(renamed);
+    } catch (e) {
+      b.disabled = false; b.innerHTML = `${ic('move')}Rename`;
+      toast(done.length ? `Renamed, but: ${e.message}` : `Couldn't rename: ${e.status === 403 || e.status === 404 ? 'you need to be an admin of this repository' : e.message}`, 'err');
+    }
+  };
 }
 
 /* ---- Release ---- */
