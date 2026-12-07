@@ -41,6 +41,8 @@ Editing code on an iPhone (in Textastic or similar) is easy. Getting a project w
 - Code editor with syntax colors (HTML, JS, CSS, JSON, YAML, Markdown), line numbers, auto-indent, find and replace, and a symbol key bar for the iPhone keyboard
 - Image and text previews, file history, and one-tap restore of any older version
 - Select multiple items to move or delete them in one commit
+- **Move files by type** (a folder's ⋯ menu): move every `.mp3` (or any one type) out of a folder in one commit
+- ZIPs whose only top folder is a common asset folder (`audio/`, `images/`, `js/`…) keep it instead of being unwrapped
 - Moving a folder onto one with the same name merges them, with Replace / Keep both / Skip for clashing files
 - Download any repo or folder as a ZIP to bring it back into Textastic
 

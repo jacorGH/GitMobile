@@ -944,6 +944,7 @@ function entryActions(e) {
     dir && { label: 'Upload into this folder', icon: 'upload', fn: () => { S.path = e.path; renderBrowser(); addMenu(); } },
     dir && { label: 'Download as ZIP', icon: 'download', fn: () => downloadZip(e.path) },
     { label: 'Move to folder…', icon: 'folder', fn: () => moveItems([e]) },
+    dir && { label: 'Move files by type…', icon: 'folder', fn: () => moveByType(e.path) },
     { label: 'Rename', icon: 'move', fn: () => renameEntry(e) },
     { label: 'Copy path', icon: 'copy', fn: () => copyText(e.path) },
     { label: 'Open on GitHub', icon: 'link', fn: () => window.open(ghUrl(e), '_blank') },
@@ -1580,6 +1581,23 @@ async function moveItems(items) {
     () => { S.sel = null; $('#selbar').hidden = true; });
 }
 
+// Move every file of one type (say all .mp3s) out of a folder in one commit; subfolders are left alone
+async function moveByType(folder) {
+  const files = S.tree.filter(x => x.type === 'blob' && dirName(x.path) === folder);
+  const byExt = new Map();
+  for (const f of files) { const m = /\.([^./]+)$/.exec(f.path); const k = m ? '.' + m[1].toLowerCase() : '(no extension)'; byExt.set(k, (byExt.get(k) || []).concat(f)); }
+  if (!byExt.size) return toast('No files directly in this folder');
+  sheetMenu(`Move files from /${folder}`, [...byExt.entries()].sort((a, b) => b[1].length - a[1].length).map(([k, list]) => ({
+    label: `All ${k} files (${list.length.toLocaleString()})`, icon: 'file',
+    fn: async () => {
+      const dest = await pickFolder({ title: `Move ${list.length.toLocaleString()} ${k} files to…`, start: folder });
+      if (dest === null) return;
+      if (dest === folder) return toast("They're already in that folder");
+      await executeMove(list.map(f => ({ from: f, to: (dest ? dest + '/' : '') + baseName(f.path) })),
+        `Move ${list.length} ${k} files from ${folder || 'root'} to ${dest || 'root'}`, dest);
+    }
+  })));
+}
 async function deleteEntry(e) {
   const dir = e.type === 'tree';
   const items = dir ? blobsUnder(e.path) : [e];
@@ -1687,7 +1705,9 @@ async function addSource(kind, list, label) {
       for (const e of entries) { if (S.byPath.has(pre + e.rel)) kept++; if (S.byPath.has(pre + e.rel.slice(common.length + 1))) stripped++; }
       // A tie (nothing matches yet, as with brand-new recordings in an audio/ folder) unwraps, unless the repo already
       // has a folder with that name: then the ZIP's folder is meant to land in it (audio/ stays audio/)
-      src.strip = stripped > kept || (stripped === kept && kind === 'zip' && S.byPath.get(pre + common)?.type !== 'tree');
+      // Common asset folder names (audio/, images/, js/…) are kept on a tie: a ZIP holding only audio/ means audio/
+      const assetDir = /^(audio|sounds?|music|sfx|voices?|img|images|assets|media|data|css|js|fonts|icons|dub|public|src|lib|docs|textures|models)$/i.test(common);
+      src.strip = stripped > kept || (stripped === kept && kind === 'zip' && !assetDir && S.byPath.get(pre + common)?.type !== 'tree');
     }
     st.sources.push(src);
     S.stage = st; renderStage();
