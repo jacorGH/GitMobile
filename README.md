@@ -38,6 +38,8 @@ Editing code on an iPhone (in Textastic or similar) is easy. Getting a project w
 
 **Browsing and editing**
 - File browser with size, last commit message and "updated 2 days ago" for every file and folder
+- **Repo size:** the total size and file count at the top of every repo (and each repo's size in the list). Tap it for the biggest folders, file types and files, GitHub's own with-history figure, and how close you are to the 1 GB that GitHub recommends for a repo and allows for a Pages site
+- **Find:** search every file and folder name in the repo, then open, move or delete the match
 - Code editor with syntax colors (HTML, JS, CSS, JSON, YAML, Markdown), line numbers, auto-indent, find and replace, and a symbol key bar for the iPhone keyboard
 - Image and text previews, file history, and one-tap restore of any older version
 - Select multiple items to move or delete them in one commit

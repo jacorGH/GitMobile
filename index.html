@@ -101,6 +101,16 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior
 .latest .m{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .latest .s{font-size:12.5px;color:var(--muted);margin-top:3px;display:flex;gap:10px}
 .latest .sha{font-family:var(--mono)}
+.sizebar{display:flex;gap:8px;margin:0 12px 4px}
+.sizebar button{flex:1;display:flex;align-items:center;gap:8px;padding:9px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);font-size:14px;color:var(--muted);text-align:left;min-width:0}
+.sizebar button b{color:var(--text);font-weight:650}.sizebar button .i{width:17px;height:17px;flex-shrink:0}
+.sz-big{font-size:28px;font-weight:700;letter-spacing:-.02em}.sz-sub{color:var(--muted);font-size:13.5px}
+.sz-sec{font-weight:650;font-size:14px;margin:18px 10px 6px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.sz-row{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border-radius:10px;text-align:left;font-size:14.5px}
+.sz-row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sz-row .v{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.sz-meter{height:8px;border-radius:4px;background:var(--surface2);overflow:hidden;margin:8px 0 4px}.sz-meter i{display:block;height:100%;background:var(--accent);border-radius:4px}
+.sz-meter.hot i{background:var(--mod)}.sz-mini{height:4px;border-radius:2px;background:var(--surface2);margin-top:5px;overflow:hidden}.sz-mini i{display:block;height:100%;background:var(--accent)}
+.find-in{margin:0 6px 8px;width:calc(100% - 12px)}
 .warn{margin:12px;padding:12px 14px;border-radius:12px;background:color-mix(in srgb,var(--mod) 14%,transparent);font-size:14px}
 
 #fab{position:fixed;right:max(20px,calc(50% - 340px));bottom:calc(22px + env(safe-area-inset-bottom));height:54px;padding:0 20px 0 16px;border-radius:27px;
@@ -486,6 +496,7 @@ const I = {
   key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/>',
   bolt: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+  gauge: '<path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4-5"/><path d="M4 17h2M18 17h2"/>',
   left: '<path d="M14 6l-6 6 6 6"/>',
   right: '<path d="M10 6l6 6-6 6"/>',
   outdent: '<path d="M20 6H10M20 12H12M20 18H10M7 9l-3 3 3 3"/>',
@@ -512,7 +523,8 @@ function fmtSize(n) {
   if (n == null) return '';
   if (n < 1024) return n + ' B';
   if (n < 1048576) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB';
-  return (n / 1048576).toFixed(1) + ' MB';
+  if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+  return (n / 1073741824).toFixed(2) + ' GB';
 }
 function timeAgo(iso) {
   if (!iso) return '';
@@ -764,7 +776,7 @@ function renderRepos() {
       <div class="rmain">
         <div class="rname">${esc(r.name)}</div>
         <div class="rsub"><span class="meta" style="display:flex;align-items:center;gap:4px">${ic(r.private ? 'lock' : 'globe').replace('class="i ', 'style="width:13px;height:13px" class="i ')}${r.private ? 'Private' : 'Public'}</span>
-          ${r.language ? `<span class="meta">${esc(r.language)}</span>` : ''}<span class="cmsg">${esc(r.owner.login !== S.user?.login ? r.owner.login : '')}</span></div>
+          ${r.language ? `<span class="meta">${esc(r.language)}</span>` : ''}${r.size ? `<span class="meta">${fmtSize(r.size * 1024)}</span>` : ''}<span class="cmsg">${esc(r.owner.login !== S.user?.login ? r.owner.login : '')}</span></div>
       </div>
       <div class="rtime">${timeAgo(r.pushed_at || r.updated_at)}</div>
     </li>`).join('') : `<li class="empty">${q ? 'No repositories match that search.' : 'No repositories yet.'}</li>`;
@@ -882,6 +894,7 @@ function renderBrowser() {
   let html = S.truncated ? `<div class="warn">This repository is very large, so some folders may be missing from the list.</div>` : '';
   html = `<div id="act-strip"></div>` + html;
   html += `<button class="latest" data-cp="${esc(p)}" data-k="latest"><div class="m" style="color:var(--muted)">Loading latest commit…</div></button>`;
+  if (!S.sel) { const t = treeTotals(p); html += `<div class="sizebar"><button id="br-size">${ic('gauge')}<span><b>${fmtSize(t.size)}</b> · ${t.files.toLocaleString()} file${t.files === 1 ? '' : 's'}${p ? ' here' : ''}</span></button><button id="br-find" style="flex:0 0 auto">${ic('search')}<span>Find</span></button></div>`; }
   html += kids.length ? `<ul class="list ${S.sel ? 'selecting' : ''}" id="br-list">${kids.map((e, i) => {
     const dir = e.type === 'tree', sub = e.type === 'commit';
     let meta;
@@ -897,6 +910,7 @@ function renderBrowser() {
       <button class="more" aria-label="Actions">${ic('more')}</button></li>`;
   }).join('')}</ul>` : `<div class="empty">This folder is empty.</div>`;
   $('#br-body').innerHTML = html;
+  if ($('#br-size')) { $('#br-size').onclick = () => showSize(p); $('#br-find').onclick = findFile; }
   renderActionStrip();
   const list = $('#br-list');
   S.kids = kids;
@@ -2626,6 +2640,8 @@ async function quickPush(files) {
 function repoTools() {
   const f = S.path;
   sheetMenu(S.repo.full_name, [
+    { label: 'Size and biggest files', sub: 'What takes up space, and GitHub’s limits', icon: 'gauge', fn: () => showSize(f) },
+    { label: 'Find a file', sub: 'Search every file name in the repo', icon: 'search', fn: findFile },
     { label: f ? `Download “${baseName(f)}” as ZIP` : 'Download repo as ZIP', sub: 'Save to Files, then open it in Textastic', icon: 'download', fn: () => downloadZip(f) },
     ...(S.byPath.has('app.json') && S.byPath.has('tools/publish.mjs') ? [{ label: 'Release to the stores', sub: 'Listing, screenshots, TestFlight, Google Play', icon: 'game', fn: showRelease }] : []),
     { label: 'Brief for AI', sub: 'Your process and this repo, to start a chat with', icon: 'text', fn: showBrief },
@@ -2639,6 +2655,83 @@ function repoTools() {
     { label: 'Secrets for Actions', sub: 'Passwords and keys your workflows use', icon: 'lock', fn: showSecrets },
     { label: 'Open on GitHub', icon: 'link', fn: () => window.open(`https://github.com/${S.repo.full_name}/tree/${encPath(S.branch)}/${encPath(f)}`, '_blank') }
   ]);
+}
+/* ---------- Repository size ---------- */
+// Files: what the branch holds now (sizes come with the file list). GitHub's own figure also counts every older
+// version kept in the history, compressed, and GitHub refreshes it now and then rather than on every push.
+function treeTotals(folder) {
+  const pre = folder ? folder + '/' : '';
+  let size = 0, files = 0;
+  for (const e of S.tree) if (e.type === 'blob' && e.path.startsWith(pre)) { size += e.size || 0; files++; }
+  return { size, files };
+}
+async function showSize(folder = '') {
+  const pre = folder ? folder + '/' : '';
+  const blobs = S.tree.filter(e => e.type === 'blob' && e.path.startsWith(pre));
+  const total = blobs.reduce((a, e) => a + (e.size || 0), 0);
+  // folders directly inside, by size
+  const kids = new Map();
+  for (const e of blobs) { const rest = e.path.slice(pre.length), i = rest.indexOf('/'); const k = i < 0 ? '(files here)' : rest.slice(0, i); kids.set(k, (kids.get(k) || 0) + (e.size || 0)); }
+  const folders = [...kids.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
+  const types = new Map();
+  for (const e of blobs) { const m = /\.([^./]+)$/.exec(e.path); const k = m ? '.' + m[1].toLowerCase() : 'no extension'; const t = types.get(k) || { n: 0, s: 0 }; t.n++; t.s += e.size || 0; types.set(k, t); }
+  const byType = [...types.entries()].sort((a, b) => b[1].s - a[1].s).slice(0, 8);
+  const biggest = [...blobs].sort((a, b) => (b.size || 0) - (a.size || 0)).slice(0, 10);
+  const huge = blobs.filter(e => e.size > 50 * 1048576);
+  const GB = 1073741824, pct = n => Math.max(1, Math.min(100, Math.round(n / (total || 1) * 100)));
+  const row = (attrs, name, v, frac) => `<button class="sz-row" ${attrs}><span class="nm">${name}<div class="sz-mini"><i style="width:${frac}%"></i></div></span><span class="v">${v}</span></button>`;
+  const render = (history) => {
+    const hist = history == null ? '<span class="sz-sub">Checking GitHub’s figure…</span>'
+      : `<div class="sz-sub">On GitHub, with history: <b>${fmtSize(history * 1024)}</b> (updated by GitHub now and then)</div>`;
+    const ref = folder ? '' : Math.max(total, (history || 0) * 1024), hot = ref > 0.8 * GB;
+    openSheet(`<div class="sh-title">${esc(folder ? '/' + folder : S.repo.full_name)}</div>
+      <div style="padding:0 10px">
+        <div class="sz-big">${fmtSize(total)}</div>
+        <div class="sz-sub">${blobs.length.toLocaleString()} file${blobs.length === 1 ? '' : 's'} on ${esc(S.branch)}${S.truncated ? ' (GitHub listed only part of this very large repo)' : ''}</div>
+        ${folder ? '' : `<div class="sz-meter ${hot ? 'hot' : ''}"><i style="width:${Math.min(100, ref / GB * 100).toFixed(1)}%"></i></div>
+        <div class="sz-sub">${(ref / GB * 100).toFixed(ref < GB / 100 ? 2 : 1)}% of 1 GB, GitHub’s recommended size for a repo and the most a Pages site can publish.</div>`}
+        ${folder ? '' : hist}
+        ${huge.length ? `<div class="warn" style="margin:10px 0 0">${huge.length} file${huge.length > 1 ? 's are' : ' is'} over 50 MB. GitHub refuses files over 100 MB.</div>` : ''}
+      </div>
+      <div class="sz-sec">${folder ? 'Inside this folder' : 'Folders'}</div>
+      ${folders.map(([k, v], i) => row(`data-dir="${i}"`, esc(k), fmtSize(v), pct(v))).join('') || '<div class="hint" style="margin:0 10px">Empty.</div>'}
+      <div class="sz-sec">By type</div>
+      ${byType.map(([k, t]) => `<div class="sz-row"><span class="nm">${esc(k)} <span class="sz-sub">· ${t.n.toLocaleString()}</span><div class="sz-mini"><i style="width:${pct(t.s)}%"></i></div></span><span class="v">${fmtSize(t.s)}</span></div>`).join('')}
+      <div class="sz-sec">Biggest files</div>
+      ${biggest.map((e, i) => row(`data-file="${i}"`, esc(e.path.slice(pre.length)), fmtSize(e.size), pct(e.size))).join('')}`);
+    const sh = $('#sheet');
+    sh.querySelectorAll('[data-dir]').forEach(b => b.onclick = () => {
+      const k = folders[+b.dataset.dir][0]; if (k === '(files here)') return;
+      closeSheet(); S.path = pre + k; renderBrowser(); $('#main').scrollTop = 0;
+    });
+    sh.querySelectorAll('[data-file]').forEach(b => b.onclick = () => { const e = biggest[+b.dataset.file]; closeSheet(); S.path = dirName(e.path); renderBrowser(); entryActions(e); });
+  };
+  render(folder ? 0 : null);
+  if (!folder) { try { const r = await gh(R()); S.repo.size = r.size; if ($('#sheet') && !$('#sheet').hidden) render(r.size); } catch { render(S.repo.size || 0); } }
+}
+
+/* ---------- Find a file anywhere in the repo ---------- */
+function findFile() {
+  openSheet(`<div class="sh-title">Find a file</div>
+    <input class="field find-in" id="ff-q" placeholder="Name or part of a path" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <div id="ff-res"></div>`);
+  const q = $('#ff-q'), out = $('#ff-res');
+  const show = () => {
+    const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) { out.innerHTML = `<div class="hint" style="margin:6px 10px">${S.tree.filter(e => e.type === 'blob').length.toLocaleString()} files. Type to search their names and folders.</div>`; return; }
+    const hits = S.tree.filter(e => e.type !== 'commit' && words.every(w => e.path.toLowerCase().includes(w)))
+      .sort((a, b) => (baseName(a.path).toLowerCase().includes(words[0]) ? 0 : 1) - (baseName(b.path).toLowerCase().includes(words[0]) ? 0 : 1) || a.path.length - b.path.length);
+    const list = hits.slice(0, 60);
+    out.innerHTML = list.map((e, i) => `<button class="sh-item" data-h="${i}">${e.type === 'tree' ? ic('folder') : ic('file')}<span>${esc(baseName(e.path))}<small>/${esc(dirName(e.path))}${e.type === 'blob' ? ' · ' + fmtSize(e.size) : ''}</small></span></button>`).join('')
+      + (hits.length > list.length ? `<div class="hint" style="margin:6px 10px">${(hits.length - list.length).toLocaleString()} more. Type more to narrow it down.</div>` : '')
+      || '<div class="hint" style="margin:6px 10px">Nothing matches.</div>';
+    out.querySelectorAll('[data-h]').forEach(b => b.onclick = () => {
+      const e = list[+b.dataset.h]; closeSheet();
+      if (e.type === 'tree') { S.path = e.path; renderBrowser(); } else { S.path = dirName(e.path); renderBrowser(); entryActions(e); }
+      $('#main').scrollTop = 0;
+    });
+  };
+  q.oninput = show; show(); setTimeout(() => q.focus(), 80);
 }
 function progressSheet(title) {
   openSheet(`<div class="sh-title">${esc(title)}</div><div style="padding:0 10px 6px"><div class="ptext" id="pg-t">Starting…</div><div class="bar"><div id="pg-b"></div></div></div>`);
