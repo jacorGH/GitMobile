@@ -33,6 +33,7 @@ Editing code on an iPhone (in Textastic or similar) is easy. Getting a project w
 - A file saved twice on iPhone ("data 2.json", "data (1).json") goes back to its name in the repo, with a switch to keep the number
 - `_github`, `_gitignore`, `_nojekyll` and similar are renamed to their dot-names, working around iOS hiding dot-folders
 - However large, a push is **one commit**, so GitHub Pages deploys once and workflows run once. Big uploads are sent in parts of 50 files, wait out GitHub's rate limits, and if interrupted, Push again skips every file already uploaded
+- **Stays awake:** the screen stays on while a push runs (a green "Screen stays on" pill shows it). If iPhone pauses GitMobile anyway (another app, the lock button), the push waits and carries on when you come back, and Push again continues from the next unfinished part instead of starting over
 - **Quick push:** remembers which repo, branch and folder each ZIP goes to, so repeat pushes take one tap
 
 **Browsing and editing**
@@ -71,7 +72,7 @@ Fine-grained tokens also work with these repository permissions: Contents, Workf
 2. In GitMobile, open the repo, tap **Add → Upload ZIPs**, and pick the ZIP.
 3. Check the review, then tap **Push**.
 
-Keep GitMobile on screen during large pushes. iOS pauses web pages in the background; if a push is interrupted, tap Push again and it continues with what's left.
+GitMobile keeps the screen on during pushes (Screen Wake Lock: Safari on iOS 16.4+, Home Screen apps on iOS 18.4+, with a silent-video fallback on older versions). iOS still pauses web pages you switch away from, so stay in GitMobile; if you do leave, the push waits and continues when you return, and if it stops, tap Push again to continue from the next unfinished part.
 
 ## Privacy and security
 
