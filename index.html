@@ -348,6 +348,25 @@ textarea.field{font:14px/1.5 var(--mono);resize:vertical;min-height:160px}
 #awake{position:fixed;top:calc(8px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:71;background:#17714a;color:#fff;font-size:12.5px;font-weight:600;padding:5px 11px;border-radius:999px;box-shadow:0 4px 14px rgba(0,0,0,.3);pointer-events:none}
 #awake.off{background:#8a5a12}
 #awake[hidden]{display:none}
+/* Release: step by step, failure explainer */
+.stp{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border-bottom:1px solid var(--line)}
+.stp:last-child{border-bottom:0}
+.stp input{width:22px;height:22px;margin:1px 0 0;accent-color:var(--accent);flex-shrink:0}
+.stp .sbody{flex:1;min-width:0}.stp .sbody>b{display:block;font-size:15px}
+.stp .sbody small{display:block;color:var(--muted);font-size:13px;line-height:1.45;margin-top:3px}
+.stp .sbody small a{color:var(--accent)}
+.stp.done .sbody>b{color:var(--muted);text-decoration:line-through;text-decoration-color:var(--line)}
+.stp.next{background:color-mix(in srgb,var(--accent) 9%,transparent)}
+.stp .sbtns{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.stp .sbtns .btn{width:auto;margin:0;padding:8px 12px;font-size:14px}
+.auto{display:inline-block;font-size:11px;font-weight:700;padding:1px 6px;border-radius:6px;margin-left:6px;vertical-align:1px;background:color-mix(in srgb,var(--add) 18%,transparent);color:var(--add)}
+.auto.no{background:color-mix(in srgb,var(--del) 16%,transparent);color:var(--del)}
+.pbar{height:6px;border-radius:6px;background:var(--surface2);overflow:hidden;margin:8px 0 2px}.pbar i{display:block;height:100%;background:var(--add)}
+.why{border-radius:12px;padding:10px 12px;margin:0 0 10px;background:var(--surface2);font-size:14px;line-height:1.5}
+.why.todo{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.why b{display:block;margin-bottom:2px}
+a.btn{text-decoration:none;display:flex;align-items:center;justify-content:center}
+.whylog{white-space:pre-wrap;word-break:break-word;font:12px/1.45 ui-monospace,Menlo,monospace;max-height:40vh;overflow:auto;background:var(--surface2);border-radius:10px;padding:10px;margin:6px 0 0}
 </style>
 </head>
 <body>
@@ -3297,7 +3316,7 @@ function editOrgKey(org, k) {
     if (k.name === 'PLAY_SERVICE_ACCOUNT_JSON') { try { if (!JSON.parse(v).private_key) throw 0; } catch { return toast("That isn't a service account's JSON key", 'err'); } }
     if (k.name === 'ASC_KEY_P8' && !/BEGIN PRIVATE KEY/.test(v)) return toast("That isn't a .p8 key (it starts with -----BEGIN PRIVATE KEY-----)", 'err');
     const b = $('#ok-save'); b.disabled = true; b.innerHTML = '<div class="spin"></div>Saving';
-    try { await putSecret(`/orgs/${org}`, k.name, v); closeSheet(); toast(`Saved ${k.name}`, 'ok'); loadOrgKeys(org); }
+    try { await putSecret(`/orgs/${org}`, k.name, v); if (k.name === 'PLAY_SERVICE_ACCOUNT_JSON') { try { setStudio({ playEmail: JSON.parse(v).client_email || '' }); } catch {} } closeSheet(); toast(`Saved ${k.name}`, 'ok'); loadOrgKeys(org); }
     catch (e) { b.disabled = false; b.innerHTML = `${ic('lock')}Encrypt and save for every game`; toast(`Couldn't save: ${e.status === 403 || e.status === 404 ? 'your token needs admin:org, and you must own the organization' : e.message}`, 'err'); }
   };
 }
@@ -4004,9 +4023,14 @@ async function showRelease() {
     try { REL.rel = (await gh(`${R()}/actions/variables/RELEASE_REPO`)).value; } catch {}
     REL.relKeys = null;
     if (REL.rel) { try { REL.relKeys = (await gh(`/repos/${REL.rel}/contents/keys`)).some(f => f.name === 'android-upload.jks.enc'); } catch { REL.relKeys = false; } }
+    REL.status = REL.rel ? await readStatus(REL.rel) : null;
+    REL.publish = null;
+    try { REL.publish = (await gh(`${R()}/actions/workflows/publish.yml/runs?per_page=1`)).workflow_runs?.[0] || null; } catch {}
   } catch (e) { body.innerHTML = `<div class="empty">Couldn't read the game: ${esc(e.message)}</div>`; return; }
   if (S.screen !== 'release') return;
   renderRelease();
+  // newer build files in the template? (in the background; a banner appears when there are)
+  templateBuildDiff().then(d => { REL.buildDiff = d; if (S.screen === 'release' && d.files.length) renderRelease(); }).catch(() => {});
 }
 function relShots() {
   const n = {};
@@ -4024,6 +4048,8 @@ function renderRelease() {
         <div style="text-align:right"><div class="mono" style="font-size:18px;font-weight:700">${esc(a.version)}</div><button class="linkbtn" id="rl-bump">New version</button></div></div>
       ${site ? `<div class="hint" style="margin:8px 0 0">Website: <a href="${esc(site)}" target="_blank" rel="noopener">${esc(site)}</a></div>` : ''}
     </div>
+    <div id="rl-next"></div>
+    ${REL.buildDiff && REL.buildDiff.files.length ? `<div class="hint" style="margin:0 4px 12px">Your template has newer build files (${REL.buildDiff.files.length} file${REL.buildDiff.files.length > 1 ? 's' : ''}): fixes to how games are built and released. <button class="linkbtn" id="rl-bf-top">Update build files</button></div>` : ''}
 
     <h3 class="sec-h">Listing</h3>
     <div class="seg" id="rl-langs">${REL.langs.map(l => `<button class="${l === REL.lang ? 'on' : ''}" data-l="${l}">${l.toUpperCase()}</button>`).join('')}</div>
@@ -4055,11 +4081,15 @@ function renderRelease() {
       ['google-closed', 'Google Play: closed testing', 'Move internal testing → closed testing (needed before production on new accounts)'],
       ['google-promote', 'Google Play: release to everyone', 'Move a testing release → production'],
       ['store-status', 'Store status', 'Where this game stands in review and testing'],
-      ...(REL.relKeys === false ? [['android-key', 'Android upload key (once)', 'Make it before the first Android build']] : [])
+      ['apple-register', 'Apple: register bundle ID (once)', 'Before creating the app in App Store Connect'],
+      ...(REL.relKeys === false ? [['android-key', 'Android upload key (once)', 'Make it before the first Android build']] : []),
+      ['build-files', 'Update build files', 'The template’s newest build fixes']
     ].map(([id, t, s]) => `<button class="srcrow keyrow" data-go="${id}"><span class="ico">${ic(id.startsWith('apple') || id === 'ios' ? 'bolt' : 'play')}</span><div class="rmain"><div class="rname">${esc(t)}</div><div class="rsub"><span class="meta">${esc(s)}</span></div></div>${ic('chevron')}</button>`).join('')}</div>
+    <div class="hint" style="margin:8px 4px 0">A red run? Tap it to see why, and start it again from there. GitHub's own “Re-run” uses the files from before your fix.</div>
     <div id="rl-runs">${loadingHTML('Checking the latest runs')}</div>
 
-    <h3 class="sec-h">One-time store steps</h3>
+    <h3 class="sec-h" id="rl-steps-h">Step by step</h3>
+    <div class="hint" style="margin:-4px 4px 10px">The whole path to both stores, in order. Ticks marked <span class="auto">checked</span> are ones GitMobile saw for itself; tick the rest as you go. The same guide is RELEASE-GUIDE.md in the game.</div>
     <div id="rl-check"></div>`;
   const dirty = () => { $('#rl-save').disabled = false; };
   const count = el => { const c = $(`[data-c="${el.dataset.f}"]`), n = [...el.value].length, m = +el.dataset.max; c.textContent = `${n}/${m}`; c.classList.toggle('over', n > m); };
@@ -4076,7 +4106,8 @@ function renderRelease() {
     { label: 'Google Play feature graphic', sub: '1024 × 500 PNG or JPEG', icon: 'image', fn: () => pickPicture('store/feature-graphic.png', 1024, 500) }
   ]);
   $('#release-body').querySelectorAll('[data-go]').forEach(b => b.onclick = () => releaseAction(b.dataset.go));
-  renderChecklist(); loadRuns();
+  if ($('#rl-bf-top')) $('#rl-bf-top').onclick = updateBuildFiles;
+  renderSteps(); loadRuns();
 }
 async function commitHere(changes, message) {
   const p = progressSheet(message);
@@ -4141,13 +4172,14 @@ async function pickPicture(path, w, h) {
 }
 async function releaseAction(id) {
   if (id === 'store-status') return setupStatus();
+  if (id === 'build-files') return updateBuildFiles();
   if (!REL.rel) return toast('Not linked to a release repository', 'err');
   const W = {
     ios: ['ios.yml', {}], 'apple-listing': ['store-apple.yml', { submit: 'false' }], 'apple-submit': ['store-apple.yml', { submit: 'true' }],
     android: ['android.yml', { play: 'internal' }], 'android-only': ['android.yml', { play: 'none' }],
     'google-listing': ['store-google.yml', { action: 'listing' }], 'google-promote': ['store-google.yml', { action: 'promote', from: 'alpha', to: 'production' }],
     'google-closed': ['store-google.yml', { action: 'promote', from: 'internal', to: 'alpha' }],
-    'android-key': ['android-key.yml', {}]
+    'android-key': ['android-key.yml', {}], 'apple-register': ['apple-id.yml', {}]
   }[id];
   const [file, inputs] = W;
   if (id === 'apple-submit' && !await ask({ title: `Submit ${REL.app.name} ${REL.app.version}?`, message: 'Uploads the listing, then sends this version with the newest TestFlight build to App Review. Check that build in TestFlight first.', ok: 'Submit' })) return;
@@ -4171,7 +4203,7 @@ async function releaseAction(id) {
     await gh(`/repos/${REL.rel}/actions/workflows/${file}/dispatches`, { method: 'POST', body: JSON.stringify({ ref: repo.default_branch, inputs }) });
     toast('Started. It shows below in a few seconds.', 'ok'); setTimeout(loadRuns, 4000);
   } catch (e) {
-    toast(e.status === 404 ? 'That workflow isn’t in the release repository yet: let the first publish finish.' : e.status === 403 ? 'Your token needs the workflow scope.' : "Couldn't start it: " + e.message, 'err');
+    toast(e.status === 404 ? (file === 'apple-id.yml' ? 'This game’s build files are older than that button: tap Update build files, let it publish, then try again.' : 'That workflow isn’t in the release repository yet: let the first publish finish.') : e.status === 403 ? 'Your token needs the workflow scope.' : "Couldn't start it: " + e.message, 'err');
   }
 }
 async function loadRuns() {
@@ -4186,27 +4218,235 @@ async function loadRuns() {
   if (S.screen !== 'release') return;
   const icon = r => r.status !== 'completed' ? '<div class="spin"></div>' : ic(r.conclusion === 'success' ? 'check' : r.conclusion === 'cancelled' || r.conclusion === 'skipped' ? 'skip' : 'x');
   const col = r => r.status !== 'completed' ? 'var(--mod)' : r.conclusion === 'success' ? 'var(--add)' : r.conclusion === 'failure' ? 'var(--del)' : 'var(--muted)';
-  box.innerHTML = runs.length ? `<div class="sub-h">Latest runs</div><div class="card">${runs.map(r => `<a class="srcrow" href="${esc(r.html_url)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">
+  const failed = r => r.status === 'completed' && r.conclusion === 'failure';
+  REL.runs = runs;
+  box.innerHTML = runs.length ? `<div class="sub-h">Latest runs</div><div class="card">${runs.map((r, i) => failed(r)
+    ? `<button class="srcrow keyrow" data-why="${i}"><span class="ico" style="color:${col(r)}">${icon(r)}</span><div class="rmain"><div class="rname">${esc(r.name)}</div><div class="rsub"><span class="meta">${r.where === 'publish' ? 'private repo' : 'release repo'} · ${timeAgo(r.created_at)} · </span><span class="meta" style="color:var(--del);font-weight:600">Why it failed</span></div></div>${ic('chevron')}</button>`
+    : `<a class="srcrow" href="${esc(r.html_url)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">
     <span class="ico" style="color:${col(r)}">${icon(r)}</span><div class="rmain"><div class="rname">${esc(r.name)}</div><div class="rsub"><span class="meta">${r.where === 'publish' ? 'private repo' : 'release repo'} · ${timeAgo(r.created_at)}</span></div></div></a>`).join('')}</div>` : '';
+  box.querySelectorAll('[data-why]').forEach(b => b.onclick = () => explainRun(REL.runs[+b.dataset.why]));
   if (runs.some(r => r.status !== 'completed')) REL.runT = setTimeout(() => S.screen === 'release' && loadRuns(), 8000);
 }
-function renderChecklist() {
-  const a = REL.app, key = 'gm_check_' + S.repo.full_name;
-  let done = {}; try { done = JSON.parse(lsGet(key) || '{}'); } catch {}
+// ---- Step by step: the whole path to both stores, the same as RELEASE-GUIDE.md in every game ----
+// Each step can check itself (auto: true done, false not done, null can't tell) from the repository and from the
+// store status the release repository keeps; the rest are ticked by hand and kept on this phone.
+function releaseSteps() {
+  const a = REL.app, langs = REL.langs, shots = relShots(), st = REL.status && !REL.status.fetchError ? REL.status : null;
+  const A = st?.apple || {}, Gp = st?.google || {}, tracks = Array.isArray(Gp.tracks) ? Gp.tracks : null;
+  const has = p => S.byPath.has(p);
+  const missing = [];
+  for (const l of langs) for (const [k, n] of [['name', 'name'], ['description', 'description'], ['shortDescription', 'short description'], ['keywords', 'keywords']])
+    if (!String(REL.listing[l]?.[k] || '').trim()) missing.push(`${l.toUpperCase()} ${n}`);
+  const shotGaps = [];
+  for (const l of langs) {
+    if (!shots[l + '/iphone-large'] && !shots[l + '/iphone-medium']) shotGaps.push(`${l.toUpperCase()} iPhone`);
+    if ((shots[l + '/google-play'] || 0) < 2) shotGaps.push(`${l.toUpperCase()} Google Play (2+)`);
+  }
+  const appleApp = A.appleId ? true : A.missing ? false : null;
+  const tf = (A.builds || []).length ? true : appleApp === false ? false : null;
+  const inReview = !!(A.submission && A.submission.state && A.submission.state !== 'READY_FOR_REVIEW') ||
+    (A.versions || []).some(v => /WAITING_FOR_REVIEW|IN_REVIEW|PENDING_DEVELOPER_RELEASE|READY_FOR_SALE|READY_FOR_DISTRIBUTION|ACCEPTED|PROCESSING_FOR_DISTRIBUTION/.test(v.state || ''));
+  const gRelease = tracks ? tracks.some(t => t.releases.length) : Gp.missing ? false : null;
+  const gDenied = Gp.error && /403|permission/i.test(Gp.error);
   const val = (label, v) => `<span class="kv"><small>${esc(label)}</small><span class="mono">${esc(v)}</span><button class="linkbtn" data-copy="${esc(v)}">Copy</button></span>`;
-  const items = [
-    ['a-create', 'Apple: create the app', `App Store Connect → Apps → + → New App. iOS, primary language English (U.S.).${val('Name', a.name)}${val('Bundle ID', a.appId)}${val('SKU', a.slug)}`, 'https://appstoreconnect.apple.com/apps'],
-    ['a-privacy', 'Apple: App Privacy', 'Get Started → “No, we do not collect data from this app”. Publish.'],
-    ['a-rights', 'Apple: Content Rights and Age Rating', 'App Information → Content Rights: no third-party content (unless the game uses licensed art, music or text). Age Rating: answer “None” for everything not in the game.'],
-    ['a-price', 'Apple: price and countries', 'Pricing and Availability → set the price; untick any countries you can’t sell in.'],
-    ['g-create', 'Google: create the app', `Play Console → Create app.${val('App name', a.name)} Game · Paid or Free (can’t switch later).`, 'https://play.google.com/console'],
-    ['g-forms', 'Google: App content forms', 'Privacy policy (the website’s privacy page) · App access: everything available · Ads: none · Content rating questionnaire · Target audience · Data safety: collects nothing · Government, financial, health: none.'],
-    ['g-first', 'Google: first upload by hand', 'Run “Android build only”, download the .aab from the run’s Artifacts, and upload it to Internal testing in Play Console. After that the buttons above upload for you.'],
-    ['g-access', 'Google: let the workflows in', 'Play Console → Users and permissions → invite the service account’s email with release rights for this app.']
+  const playEmail = studio().playEmail || '';
+  const site = a.domain ? `https://${a.domain}/` : REL.rel ? pagesUrlFor(REL.rel.split('/')[0], REL.rel.split('/')[1]) : '';
+  const pub = REL.publish;
+  return [
+    { g: 'Get it ready', id: 'r-listing', t: 'Fill in the listing',
+      d: `In <b>Listing</b> above, for every language: name, description, short description and <b>keywords</b> (Apple requires them). ★ and emoji are fine to type: publishing swaps them for •.${missing.length ? `<br><b>Missing:</b> ${esc(missing.join(', '))}` : ''}`,
+      auto: !missing.length, btn: [['Go to Listing', () => $('#rl-langs')?.scrollIntoView({ behavior: 'smooth' })]] },
+    { g: 'Get it ready', id: 'r-shots', t: 'Add screenshots',
+      d: `Make them with the Store Screenshot Maker, then add its zip. Apple needs an iPhone size; Google needs 2 or more per language.${shotGaps.length ? `<br><b>Missing:</b> ${esc(shotGaps.join(', '))}` : ''}`,
+      auto: !shotGaps.length, btn: [['Add screenshots', () => $('#rl-shots')?.click()]] },
+    { g: 'Get it ready', id: 'r-pics', t: 'Add the Google Play pictures',
+      d: 'Google Play icon (512 × 512) and feature graphic (1024 × 500).', auto: has('store/play-icon.png') && has('store/feature-graphic.png'), btn: [['Icon / graphic', () => $('#rl-pics')?.click()]] },
+    { g: 'Get it ready', id: 'r-publish', t: 'Let it publish',
+      d: pub ? (pub.status !== 'completed' ? 'Publishing now…' : pub.conclusion === 'success' ? `Last publish worked, ${timeAgo(pub.updated_at || pub.created_at)}.` : 'The last publish failed: tap it under Latest runs to see why.') : 'Every save publishes to the release repository (about a minute).',
+      auto: pub ? (pub.status === 'completed' ? pub.conclusion === 'success' : null) : null },
+
+    { g: 'Apple', id: 'a-register', t: 'Register the bundle ID', d: 'One minute, once. It lets the New App form offer your app ID.', auto: appleApp === true ? true : null, go: 'apple-register' },
+    { g: 'Apple', id: 'a-create', t: 'Create the app in App Store Connect',
+      d: `Apps → + → New App · iOS · English (U.S.) · Full Access. If the name is taken, add a few words.${val('Name', a.name)}${val('Bundle ID', a.appId)}${val('SKU', a.slug)}`,
+      auto: appleApp, link: 'https://appstoreconnect.apple.com/apps' },
+    { g: 'Apple', id: 'a-forms', t: 'Fill in Apple’s one-time forms',
+      d: '<b>App Privacy</b> → Get Started → “No, we do not collect data” → Publish · <b>App Information</b> → Age Rating: “None” for everything not in the game; Content Rights: no third-party content · <b>Pricing and Availability</b> → price and countries.',
+      auto: inReview ? true : null, link: 'https://appstoreconnect.apple.com/apps' },
+    { g: 'Apple', id: 'a-testflight', t: 'Build for TestFlight',
+      d: 'About 15 minutes on GitHub, then Apple processes it (about 30 more) and emails you. Install it with the TestFlight app and play it.', auto: tf, go: 'ios' },
+    { g: 'Apple', id: 'a-listing', t: 'Send the App Store listing', d: 'Text and screenshots, without submitting. Check the page in App Store Connect.', auto: inReview ? true : null, go: 'apple-listing' },
+    { g: 'Apple', id: 'a-submit', t: 'Submit to App Review', d: 'Apple usually answers within a day or two; Store status shows where it is.', auto: inReview || null, go: 'apple-submit' },
+
+    { g: 'Google', id: 'g-key', t: 'Make the Android upload key (once)',
+      d: 'Only ever once per game: Google ties the game to this key. Keep the ANDROID_KEY_PASSWORD GitMobile showed you in your password manager.',
+      auto: REL.relKeys === true ? true : REL.relKeys === false ? false : null, go: REL.relKeys === false ? 'android-key' : null },
+    { g: 'Google', id: 'g-create', t: 'Create the app in Play Console',
+      d: `Create app · English (United States) · Game · Free or Paid (can’t switch later) · tick the declarations.${val('App name', a.name)}`,
+      auto: gRelease ? true : null, link: 'https://play.google.com/console' },
+    { g: 'Google', id: 'g-build', t: 'Build the first .aab', d: 'When it’s green, open the run → Artifacts → google-play-… and open the zip in Files.', auto: gRelease ? true : null, go: 'android-only' },
+    { g: 'Google', id: 'g-first', t: 'Upload it by hand (once)',
+      d: 'Play Console → your app → Test and release → Testing → <b>Internal testing</b> → Create new release → keep Google-managed signing → Upload the .aab → Next → Save. Until this is done, runs say “Package not found”.',
+      auto: gRelease, link: 'https://play.google.com/console' },
+    { g: 'Google', id: 'g-invite', t: 'Let the workflows in',
+      d: `Play Console → <b>Users and permissions</b> (main menu) → Invite new users → App permissions → Add app → tick View app information, Manage store presence, Release apps to testing tracks and Release to production → Invite. Give it 10 minutes.${playEmail ? val('Email', playEmail) : '<br>The email is the client_email line of your Google JSON key (…@….iam.gserviceaccount.com).'}`,
+      auto: tracks ? true : gDenied ? false : null, link: 'https://play.google.com/console' },
+    { g: 'Google', id: 'g-forms', t: 'Fill in Google’s forms',
+      d: `Policy and programs → App content: privacy policy${site ? ` (<span class="mono">${esc(site)}privacy.html</span>)` : ''} · App access: all available · Ads: no · Content rating · Target audience · Data safety: collects nothing · Government, financial, health: none.`,
+      auto: null, link: 'https://play.google.com/console' },
+    { g: 'Google', id: 'g-listing', t: 'Send the Google Play listing', d: 'Text, screenshots and graphics, attached to the release you uploaded.', auto: null, go: 'google-listing' },
+    { g: 'Google', id: 'g-closed', t: 'Closed test: 12 testers, 14 days',
+      d: 'New developer accounts need this once. Send the build to closed testing, then in Play Console → Closed testing → Testers, make an email list and share the opt-in link. Send for review from Publishing overview. After 14 days, apply for production on the Dashboard.',
+      auto: tracks ? tracks.some(t => t.track === 'alpha' || t.track === 'production') : null, go: 'google-closed' },
+    { g: 'Google', id: 'g-prod', t: 'Release to everyone', d: 'Once Google approves production access.',
+      auto: tracks ? tracks.some(t => t.track === 'production' && t.releases.some(r => r.status === 'completed' || r.status === 'inProgress')) : null, go: 'google-promote' }
   ];
-  $('#rl-check').innerHTML = `<div class="card">${items.map(([id, t, d, link]) => `<label class="tog steprow"><input type="checkbox" data-ck="${id}" ${done[id] ? 'checked' : ''}><span><b>${esc(t)}</b><small>${d}${link ? ` <a href="${link}" target="_blank" rel="noopener">Open</a>` : ''}</small></span></label>`).join('')}</div>`;
-  $('#rl-check').querySelectorAll('[data-ck]').forEach(c => c.onchange = () => { done[c.dataset.ck] = c.checked; lsSet(key, JSON.stringify(done)); });
-  $('#rl-check').querySelectorAll('[data-copy]').forEach(b => b.onclick = e => { e.preventDefault(); copyText(b.dataset.copy); });
+}
+function renderSteps() {
+  const box = $('#rl-check'); if (!box) return;
+  const key = 'gm_check_' + S.repo.full_name;
+  let mine = {}; try { mine = JSON.parse(lsGet(key) || '{}'); } catch {}
+  const steps = releaseSteps();
+  const isDone = s => s.auto === true || (s.auto !== false && !!mine[s.id]);
+  const nextOf = g => steps.find(s => s.g === g && !isDone(s));
+  const nexts = new Set(['Get it ready', 'Apple', 'Google'].map(nextOf).filter(Boolean).map(s => s.id));
+  const done = steps.filter(isDone).length;
+  const st = REL.status && !REL.status.fetchError ? REL.status : null;
+  let n = 0, html = '', group = '';
+  for (const s of steps) {
+    if (s.g !== group) { if (group) html += '</div>'; group = s.g; html += `<div class="sub-h">${esc(group)}</div><div class="card">`; }
+    n++;
+    const d = isDone(s);
+    const tag = s.auto === true ? '<span class="auto">checked</span>' : s.auto === false ? '<span class="auto no">not yet</span>' : '';
+    html += `<div class="stp ${d ? 'done' : ''} ${nexts.has(s.id) ? 'next' : ''}" id="step-${s.id}">
+      <input type="checkbox" data-ck="${s.id}" ${d ? 'checked' : ''} ${s.auto === true || s.auto === false ? 'disabled' : ''} aria-label="Done">
+      <div class="sbody"><b>${n}. ${esc(s.t)}${tag}</b><small>${s.d}</small>
+        ${s.go || s.link || s.btn ? `<div class="sbtns">${s.go ? `<button class="btn" data-sgo="${s.go}">${ic(s.g === 'Apple' ? 'bolt' : 'play')}Start</button>` : ''}${(s.btn || []).map(([l], i) => `<button class="btn ghost" data-sbtn="${s.id}:${i}">${esc(l)}</button>`).join('')}${s.link ? `<a class="btn ghost" href="${s.link}" target="_blank" rel="noopener">Open ${s.link.includes('apple') ? 'App Store Connect' : 'Play Console'}</a>` : ''}</div>` : ''}
+      </div></div>`;
+  }
+  html += '</div>';
+  html += `<details class="card" style="padding:10px 14px"><summary><b>Every update after the first release</b></summary><ol style="margin:8px 0 0;padding-left:20px;line-height:1.55;color:var(--muted);font-size:14px">
+    <li>Change the game and push it.</li><li><b>New version</b> (top of this screen), then write “What’s new” in every language and Save listing.</li>
+    <li>New look? Add screenshots again.</li><li>Apple: iPhone → TestFlight, wait for Apple’s email, test, then Submit to App Review.</li>
+    <li>Google: Android → internal testing (answer “Yes”), test, then Google Play: release to everyone.</li>
+    <li>Text or pictures only: App Store listing or Google Play listing, any time.</li></ol></details>`;
+  box.innerHTML = html;
+  // the summary at the top of the screen
+  const top = $('#rl-next');
+  if (top) {
+    const pct = Math.round(done / steps.length * 100);
+    const nx = ['Get it ready', 'Apple', 'Google'].map(g => [g, nextOf(g)]).filter(([, s]) => s);
+    top.innerHTML = `<button class="card srcrow keyrow" id="rl-next-go" style="display:block;padding:12px 14px">
+      <div style="display:flex;align-items:center;gap:8px"><b style="flex:1">Step by step · ${done} of ${steps.length} done</b>${ic('chevron')}</div>
+      <div class="pbar"><i style="width:${pct}%"></i></div>
+      <div class="hint" style="margin:4px 0 0">${nx.length ? nx.map(([g, s]) => `<b>${esc(g === 'Get it ready' ? 'Next' : g)}:</b> ${esc(s.t)}`).join('<br>') : 'Every step is done. For updates, see “Every update” at the bottom.'}</div>
+      <div class="hint" style="margin:6px 0 0;font-size:12px">${st?.checkedAt ? `Store status checked ${timeAgo(st.checkedAt)}.` : 'Store status hasn’t run yet, so store steps can’t tick themselves.'} <span class="linkbtn" id="rl-checknow" role="button">Check now</span></div></button>`;
+    $('#rl-next-go').onclick = e => { if (e.target.id === 'rl-checknow') return; $('#rl-steps-h')?.scrollIntoView({ behavior: 'smooth' }); };
+    $('#rl-checknow').onclick = async e => {
+      e.stopPropagation();
+      if (!REL.rel) return toast('Not linked to a release repository', 'err');
+      try { const r = await gh(`/repos/${REL.rel}`); await gh(`/repos/${REL.rel}/actions/workflows/store-status.yml/dispatches`, { method: 'POST', body: JSON.stringify({ ref: r.default_branch }) }); toast('Checking the stores. Refresh in a minute.', 'ok'); }
+      catch (err) { toast(err.status === 404 ? 'Store status isn’t set up yet: tap Store status under Send it.' : "Couldn't start it: " + err.message, 'err'); }
+    };
+  }
+  box.querySelectorAll('[data-ck]').forEach(c => c.onchange = () => { mine[c.dataset.ck] = c.checked; lsSet(key, JSON.stringify(mine)); renderSteps(); });
+  box.querySelectorAll('[data-sgo]').forEach(b => b.onclick = () => releaseAction(b.dataset.sgo));
+  box.querySelectorAll('[data-sbtn]').forEach(b => b.onclick = () => { const [id, i] = b.dataset.sbtn.split(':'); steps.find(s => s.id === id).btn[+i][1](); });
+  box.querySelectorAll('[data-copy]').forEach(b => b.onclick = e => { e.preventDefault(); copyText(b.dataset.copy); });
+}
+
+// ---- Why a run failed, in plain words ----
+// Store runs end with a "What to do" line (from the game's Fastfile). These cover older build files, the publish step
+// and the workflows' own checks too.
+const RUN_FIXES = [
+  { re: /has no app with the bundle ID|No app with the bundle ID/i, t: 'Apple has no app for this game yet', d: 'Register the bundle ID, then create the app in App Store Connect (Step by step, Apple 1–2).', step: 'a-create' },
+  { re: /can.t contain the following character|invalid characters/i, t: 'A symbol the store doesn’t allow', d: 'Apple rejects ★, ✓ and emoji in store text. Tap Update build files (publishing then swaps them for • by itself), wait for the publish, then run it again.', build: true },
+  { re: /review-notes\.txt|Could not find release for version code ''/i, t: 'Old build files', d: 'This game has build files from before a fix. Tap Update build files, wait for the publish, then run it again.', build: true },
+  { re: /"keywords" is empty|keywords.{0,40}(required|empty|blank|missing)/i, t: 'Keywords are missing', d: 'Apple requires keywords. Add them in Listing (comma-separated), Save listing, then run it again.', step: 'r-listing' },
+  { re: /Package not found/i, t: 'Google Play doesn’t know this game yet', d: 'Create the app in Play Console, then upload the first .aab by hand to Internal testing (Step by step, Google 2–4).', step: 'g-first' },
+  { re: /caller does not have permission|insufficient ?permissions/i, t: 'Google Play won’t let the workflows in', d: 'Invite the service account in Play Console → Users and permissions, wait 10 minutes, then run it again. Still failing after an hour: in Google Cloud, enable “Google Play Android Developer API”.', step: 'g-invite' },
+  { re: /Only releases with status draft may be created on draft app/i, t: 'Google only takes drafts until the first release', d: 'Run the Android build again and answer “Not yet”. Then send the draft out in Play Console → Internal testing → Review release → Start rollout.' },
+  { re: /has no release of|Could not find release for version code/i, t: 'Google Play needs a release first', d: 'Upload the first .aab by hand to Internal testing, then send the listing again.', step: 'g-first' },
+  { re: /version code \d+ has already been used|apkUpgradeVersionConflict/i, t: 'That build number is taken', d: 'Run the Android build again: every run gets a new number.' },
+  { re: /screenshot.{0,60}(required|missing|must|need)|(required|missing|must|need|upload).{0,60}screenshot/i, t: 'Screenshots are missing', d: 'Add screenshots (Step by step, Get it ready 2), let it publish, then submit again.', step: 'r-shots' },
+  { re: /(no|missing|without|must (select|attach|add)|doesn.t have)( a| any)? build|build (is )?required/i, t: 'No TestFlight build for this version', d: 'Build for TestFlight, wait for Apple’s “completed processing” email, then submit again.', step: 'a-testflight' },
+  { re: /age ?rating|App Privacy|content rights|contentRights|pricing|price tier/i, t: 'Apple’s one-time forms aren’t done', d: 'Fill in App Privacy, Age Rating, Content Rights and Pricing in App Store Connect, then submit again.', step: 'a-forms' },
+  { re: /No upload key yet/i, t: 'No Android upload key', d: 'Make the Android upload key (once), then build again.', step: 'g-key' },
+  { re: /An upload key already exists/i, t: 'The upload key is already made', d: 'Nothing to do: this game has its key. Never make a second one for a game on Google Play.' },
+  { re: /Missing secrets|Missing the App Store Connect key|Missing PLAY_SERVICE_ACCOUNT_JSON|Missing the \w+ secret/i, t: 'A store key is missing', d: 'Add it in Studio → Store keys (Apple and Google keys are set once for every game).' },
+  { re: /release token can.t reach|isn.t linked to a release repository/i, t: 'The publishing token can’t reach the release repository', d: 'It may have expired. Make a new one in Studio → Publishing token.' },
+  { re: /No Xcode 26/i, t: 'GitHub’s Mac has no new enough Xcode', d: 'Update build files; if it still fails, GitHub hasn’t rolled out the newer Mac yet. Try again in a day.', build: true }
+];
+function diagnose(text) {
+  const todo = ((text || '').match(/What to do:+ ?([^\n]+)/) || [])[1] || '';
+  const notPub = /Not published:/.test(text || '') ? (text.split('Not published:')[1] || '').split('\n').map(l => l.trim()).filter(l => l.startsWith('·')).map(l => l.slice(1).trim()) : [];
+  const fix = RUN_FIXES.find(f => f.re.test(text || ''));
+  return { todo: todo.trim(), notPub, fix };
+}
+async function explainRun(run) {
+  const full = run.where === 'publish' ? S.repo.full_name : REL.rel;
+  openSheet(`<div class="sh-title">${esc(run.name)}</div><div style="padding:0 10px 10px" id="why-body">${loadingHTML('Reading the log')}</div>`);
+  const t = await failedLogTail(full, run);
+  const body = $('#why-body'); if (!body) return;
+  const { todo, notPub, fix } = diagnose(t?.text || '');
+  const parts = [];
+  if (t?.step) parts.push(`<div class="hint" style="margin:0 2px 8px">Stopped at: <b>${esc(t.step.name)}</b></div>`);
+  if (notPub.length) parts.push(`<div class="why todo"><b>Publishing stopped. Fix these, then save again:</b>${notPub.map(x => '• ' + esc(x)).join('<br>')}</div>`);
+  if (fix) parts.push(`<div class="why todo"><b>${esc(fix.t)}</b>${esc(fix.d)}</div>`);
+  if (todo && (!fix || !fix.d.startsWith(todo.slice(0, 20)))) parts.push(`<div class="why"><b>What to do (from the run)</b>${esc(todo)}</div>`);
+  if (!fix && !todo && !notPub.length) parts.push(`<div class="why"><b>Not one GitMobile knows yet</b>The end of the log is below. Brief for AI with this log is the quickest way to an answer.</div>`);
+  parts.push(`<div class="row2" style="margin:4px 0 8px">${fix?.build ? `<button class="btn" id="why-bf">${ic('download')}Update build files</button>` : ''}<button class="btn ${fix?.build ? 'ghost' : ''}" id="why-again">${ic('refresh')}Run it again</button></div>`);
+  if (fix?.step) parts.push(`<button class="btn ghost" id="why-step" style="margin:0 0 8px">Show the step</button>`);
+  parts.push(`<a class="btn ghost" href="${esc(run.html_url)}" target="_blank" rel="noopener" style="margin:0 0 8px">Open on GitHub</a>`);
+  parts.push(t?.text ? `<details><summary class="hint" style="margin:4px 2px">The end of the log</summary><div class="whylog">${esc(t.text)}</div><button class="linkbtn" id="why-copy" style="margin:6px 2px">Copy</button></details>` : '<div class="hint">GitMobile couldn’t read this log (your token needs Actions read access). Open it on GitHub.</div>');
+  body.innerHTML = parts.join('');
+  if ($('#why-bf')) $('#why-bf').onclick = () => { closeSheet(); updateBuildFiles(); };
+  $('#why-again').onclick = () => { closeSheet(); runAgain(run); };
+  if ($('#why-step')) $('#why-step').onclick = () => { closeSheet(); const el = $('#step-' + fix.step); el?.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+  if ($('#why-copy')) $('#why-copy').onclick = () => copyText(t.text);
+}
+// A fresh run (not GitHub's re-run, which uses the files from before any fix) of the same kind
+async function runAgain(run) {
+  const wf = (run.path || '').split('/').pop();
+  if (run.where === 'publish' || wf === 'publish.yml') {
+    try { await gh(`${R()}/actions/workflows/publish.yml/dispatches`, { method: 'POST', body: JSON.stringify({ ref: S.branch }) }); toast('Publishing again', 'ok'); setTimeout(loadRuns, 4000); }
+    catch (e) { toast("Couldn't start it: " + e.message, 'err'); }
+    return;
+  }
+  const pick = items => new Promise(res => sheetMenu('Run it again as…', items.map(([label, sub, id]) => ({ label, sub, icon: 'play', fn: () => res(id) }))));
+  const id = { 'ios.yml': 'ios', 'apple-id.yml': 'apple-register', 'android-key.yml': 'android-key' }[wf]
+    || (wf === 'store-apple.yml' ? await pick([['App Store listing', 'Text and screenshots only', 'apple-listing'], ['Submit to App Review', 'Listing, then this version with the newest build', 'apple-submit']])
+    : wf === 'android.yml' ? await pick([['Android → internal testing', 'Build, then send to Google Play', 'android'], ['Android build only', 'An .apk and an .aab to download', 'android-only']])
+    : wf === 'store-google.yml' ? await pick([['Google Play listing', 'Text, screenshots and graphics', 'google-listing'], ['Closed testing', 'Internal → closed', 'google-closed'], ['Release to everyone', 'Testing → production', 'google-promote']])
+    : null);
+  if (!id) return toast('Start it from Send it', 'err');
+  releaseAction(id);
+}
+
+// ---- Update build files: bring an older game up to the template's tools, workflows and guides ----
+const BUILD_FILE = p => p.startsWith('tools/') || p.startsWith('release/') || ['.github/workflows/publish.yml', 'AGENTS.md', 'CLAUDE.md', 'RELEASE-GUIDE.md'].includes(p);
+async function templateBuildDiff() {
+  const tpl = studio().template || (S.user.login + '/app-starter');
+  if (tpl.toLowerCase() === S.repo.full_name.toLowerCase()) return { tpl, files: [], self: true };
+  const repo = await gh(`/repos/${tpl}`);
+  const T = await repoTree(tpl, repo.default_branch);
+  // the same content has the same SHA in every repository, so only the changed files are fetched
+  return { tpl, files: T.blobs.filter(b => BUILD_FILE(b.path) && S.byPath.get(b.path)?.sha !== b.sha) };
+}
+async function updateBuildFiles() {
+  let d;
+  try { toast('Comparing with your template…'); d = await templateBuildDiff(); }
+  catch (e) { return toast(e.status === 404 ? 'Can’t find your template: check it in Studio → Studio setup.' : "Couldn't read the template: " + e.message, 'err'); }
+  REL.buildDiff = d;
+  if (d.self) return toast('This is the template itself', 'err');
+  if (!d.files.length) { renderRelease(); return toast('Build files are up to date', 'ok'); }
+  const names = d.files.map(f => f.path);
+  if (!await ask({ title: `Update ${names.length} build file${names.length > 1 ? 's' : ''}?`, message: `From ${d.tpl}: ${names.slice(0, 8).join(', ')}${names.length > 8 ? ` and ${names.length - 8} more` : ''}. Your game, listing and settings aren’t touched. It publishes right after.`, ok: 'Update' })) return;
+  const p = progressSheet('Fetching the new build files');
+  let changes;
+  try { changes = []; for (const f of d.files) changes.push({ path: f.path, bytes: await repoBlobBytes(d.tpl, f.sha) }); }
+  catch (e) { closeSheet(); return toast("Couldn't fetch them: " + e.message, 'err'); }
+  closeSheet();
+  if (await commitHere(changes, 'Update build files from the template')) { REL.buildDiff = { tpl: d.tpl, files: [] }; renderRelease(); toast('Updated. Start store runs again once this publish is green.', 'ok'); }
 }
 
 /* ---------- Brief for AI ---------- */
@@ -4410,7 +4650,12 @@ async function buildBrief(o, request) {
       for (const x of [...latest.values()].filter(x => x.conclusion === 'failure').slice(0, 2)) {
         const t = await failedLogTail(repoName, x);
         out.push('', `### Why “${x.name}” failed${t?.step ? ` (step: ${t.step.name})` : ''}`);
-        if (t?.text) out.push('', '```text', t.text, '```');
+        if (t?.text) {
+          const dx = diagnose(t.text);
+          if (dx.fix) out.push('', `GitMobile's reading: **${dx.fix.t}.** ${dx.fix.d}`);
+          if (dx.todo) out.push('', `The run's own advice: ${dx.todo}`);
+          out.push('', '```text', t.text, '```');
+        }
         else out.push('', `GitHub wouldn't send this log to the phone. Full log: ${t?.job?.html_url || x.html_url}`);
       }
     }

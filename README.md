@@ -62,6 +62,20 @@ Editing code on an iPhone (in Textastic or similar) is easy. Getting a project w
 - Copy a repo as the starting point for a new project
 - Branch switching
 
+**Selling games (Studio)**
+- **New game / Convert:** a private repository with the real game and a public release repository that builds the
+  iPhone and Android apps and the website, made from your app-starter template and linked with every secret
+- **Release screen** (in a game's private repository): store listing in every language, screenshots, icons, version,
+  and one-tap buttons for TestFlight, App Review, Android builds, Google Play listing, testing tracks and production
+- **Step by step:** the whole path to both stores, in order (the same as the template's RELEASE-GUIDE.md). Steps tick
+  themselves where GitMobile can see they're done (listing, screenshots, upload key, Apple's app record, TestFlight
+  builds, Google Play releases), with Start buttons and links, and "Next" for Apple and Google at the top
+- **Why it failed:** tap a red run for a plain-words explanation and what to do, then **Run it again** (a fresh run,
+  so it uses your fix; GitHub's own re-run uses the old files). The same explanation goes into Brief for AI
+- **Update build files:** when the template's tools, workflows or guide improve, an older game picks them up in one
+  commit (a banner says when there's something new). The game, listing and settings aren't touched
+- **Store status:** where each app stands in review, TestFlight and Google Play's tracks, checked every 6 hours
+
 ## Getting started
 
 1. Host it. Push this repo to GitHub and turn on GitHub Pages (Settings → Pages → Deploy from branch → `main`, `/ (root)`), or open `index.html` from any web host.
