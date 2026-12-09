@@ -4063,6 +4063,7 @@ function renderRelease() {
     <div class="card" style="padding:12px 14px">
       <div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><b style="font-size:17px">${esc(a.name)}</b><div class="hint" style="margin:2px 0 0"><span class="mono">${esc(a.appId)}</span>${REL.rel ? ` · <a href="https://github.com/${esc(REL.rel)}" target="_blank" rel="noopener">${esc(REL.rel)}</a>` : ''}</div></div>
         <div style="text-align:right"><div class="mono" style="font-size:18px;font-weight:700">${esc(a.version)}</div><button class="linkbtn" id="rl-bump">New version</button></div></div>
+      <div class="hint" style="margin:8px 0 0">Price: <b>${esc(priceLabel())}</b> <button class="linkbtn" id="rl-price">Change</button>${appPrice() ? ' · set the same price in each store (Step by step shows where)' : ''}</div>
       ${site ? `<div class="hint" style="margin:8px 0 0">Website: <a href="${esc(site)}" target="_blank" rel="noopener">${esc(site)}</a></div>` : ''}
     </div>
     <div id="rl-next"></div>
@@ -4114,6 +4115,7 @@ function renderRelease() {
   $('#rl-langs').querySelectorAll('button').forEach(b => b.onclick = () => { REL.lang = b.dataset.l; renderRelease(); });
   $('#rl-save').onclick = saveListing;
   $('#rl-bump').onclick = bumpVersion;
+  $('#rl-price').onclick = setPrice;
   $('#rl-shots').onclick = showShots;
   $('#rl-pics').onclick = picturesMenu;
   $('#release-body').querySelectorAll('[data-go]').forEach(b => b.onclick = () => releaseAction(b.dataset.go));
@@ -4514,6 +4516,25 @@ async function loadRuns() {
 // ---- Step by step: the whole path to both stores, the same as RELEASE-GUIDE.md in every game ----
 // Each step can check itself (auto: true done, false not done, null can't tell) from the repository and from the
 // store status the release repository keeps; the rest are ticked by hand and kept on this phone.
+// app.json "price": the US price as text ("1.99"); missing or "0" means free. The stores' own prices are set by hand
+// (neither store lets a workflow set what a paid app costs); this is what the checklist and the website go by.
+const appPrice = () => { const p = String(REL.app?.price ?? '0').replace(/[^0-9.]/g, ''); return +p > 0 ? (+p).toFixed(2) : ''; };
+const priceLabel = () => appPrice() ? '$' + appPrice() : 'Free';
+async function setPrice() {
+  const cur = appPrice();
+  const pick = await new Promise(res => sheetMenu(`Price · now ${priceLabel()}`, [
+    ...['0.99', '1.99', '2.99', '4.99'].map(p => ({ label: '$' + p, sub: p === '1.99' ? 'Paid once, yours to keep: no ads, no extra charges' : '', icon: 'tag', sel: cur === p, fn: () => res(p) })),
+    { label: 'Another price', icon: 'tag', fn: async () => { const v = await ask({ title: 'Price in US dollars', input: cur || '', placeholder: '1.99', ok: 'Set' }); res(v == null ? null : String(v)); } },
+    { label: 'Free', sub: 'On Google Play a game that has gone out free can never become paid', icon: 'tag', sel: !cur, fn: () => res('0') }
+  ]));
+  if (pick == null) return;
+  const n = +String(pick).replace(/[^0-9.]/g, '');
+  if (!(n >= 0) || n > 999) return toast('That isn’t a price', 'err');
+  REL.app.price = n > 0 ? n.toFixed(2) : '0';
+  if (await commitHere([{ path: 'app.json', bytes: new TextEncoder().encode(JSON.stringify(REL.app, null, 2) + '\n') }], `Price: ${priceLabel()}`)) {
+    renderRelease(); toast(`${priceLabel()}. Step by step now lists what each store needs for it.`, 'ok');
+  }
+}
 function releaseSteps() {
   const a = REL.app, langs = REL.langs, shots = relShots(), st = REL.status && !REL.status.fetchError ? REL.status : null;
   const A = st?.apple || {}, Gp = st?.google || {}, tracks = Array.isArray(Gp.tracks) ? Gp.tracks : null;
@@ -4535,7 +4556,8 @@ function releaseSteps() {
   const val = (label, v) => `<span class="kv"><small>${esc(label)}</small><span class="mono">${esc(v)}</span><button class="linkbtn" data-copy="${esc(v)}">Copy</button></span>`;
   const playEmail = studio().playEmail || '';
   const site = a.domain ? `https://${a.domain}/` : REL.rel ? pagesUrlFor(REL.rel.split('/')[0], REL.rel.split('/')[1]) : '';
-  const pub = REL.publish;
+  const pub = REL.publish, price = appPrice();
+  const applePrice = A.price ? (+A.price.customerPrice > 0 ? (+A.price.customerPrice).toFixed(2) : '') : null;
   return [
     { g: 'Get it ready', id: 'r-listing', t: 'Fill in the listing',
       d: `In <b>Listing</b> above, for every language: name, description, short description and <b>keywords</b> (Apple requires them). ★ and emoji are fine to type: publishing swaps them for •.${missing.length ? `<br><b>Missing:</b> ${esc(missing.join(', '))}` : ''}`,
@@ -4553,9 +4575,17 @@ function releaseSteps() {
     { g: 'Apple', id: 'a-create', t: 'Create the app in App Store Connect',
       d: `Apps → + → New App · iOS · English (U.S.) · Full Access. If the name is taken, add a few words.${val('Name', a.name)}${val('Bundle ID', a.appId)}${val('SKU', a.slug)}`,
       auto: appleApp, link: 'https://appstoreconnect.apple.com/apps' },
+    ...(price ? [
+      { g: 'Apple', id: 'a-paid', t: 'Sign the Paid Apps Agreement',
+        d: 'Needed before Apple sells anything. App Store Connect → <b>Business</b> → Agreements: <b>Paid Apps</b> → View and Agree → then add your <b>bank account</b> and fill in the <b>tax forms</b> (U.S. W-9). It shows “Active” when Apple has checked them, usually within a day.',
+        auto: null, link: 'https://appstoreconnect.apple.com/business' },
+      { g: 'Apple', id: 'a-sbp', t: 'Join the Small Business Program',
+        d: 'Apple keeps 15% instead of 30% while you earn under $1 million a year. One form with your Apple Account; approval takes a few days and applies from then on, so do it before sales start.',
+        auto: null, link: 'https://developer.apple.com/app-store/small-business-program/', linkLabel: 'the sign-up page' }
+    ] : []),
     { g: 'Apple', id: 'a-forms', t: 'Fill in Apple’s one-time forms',
-      d: '<b>App Privacy</b> → Get Started → “No, we do not collect data” → Publish · <b>App Information</b> → Age Rating: “None” for everything not in the game; Content Rights: no third-party content · <b>Pricing and Availability</b> → price and countries.',
-      auto: inReview ? true : null, link: 'https://appstoreconnect.apple.com/apps' },
+      d: `<b>App Privacy</b> → Get Started → “No, we do not collect data” → Publish · <b>App Information</b> → Age Rating: “None” for everything not in the game; Content Rights: no third-party content · <b>Pricing and Availability</b> → Price Schedule → <b>${esc(price ? 'USD ' + price : 'Free')}</b> (base country United States), and the countries.${applePrice != null ? `<br>App Store Connect has <b>${esc(applePrice ? '$' + applePrice : 'Free')}</b>${(applePrice || '') === price ? ' ✓' : `, but this game says ${esc(priceLabel())}: change one of them`}.` : ''}`,
+      auto: inReview ? true : applePrice != null && (applePrice || '') !== price ? false : null, link: 'https://appstoreconnect.apple.com/apps' },
     { g: 'Apple', id: 'a-testflight', t: 'Build for TestFlight',
       d: 'About 15 minutes on GitHub, then Apple processes it (about 30 more) and emails you. Install it with the TestFlight app and play it.', auto: tf, go: 'ios' },
     { g: 'Apple', id: 'a-listing', t: 'Send the App Store listing', d: 'Text and screenshots, without submitting. Check the page in App Store Connect.', auto: inReview ? true : null, go: 'apple-listing' },
@@ -4564,9 +4594,19 @@ function releaseSteps() {
     { g: 'Google', id: 'g-key', t: 'Make the Android upload key (once)',
       d: 'Only ever once per game: Google ties the game to this key. Keep the ANDROID_KEY_PASSWORD GitMobile showed you in your password manager.',
       auto: REL.relKeys === true ? true : REL.relKeys === false ? false : null, go: REL.relKeys === false ? 'android-key' : null },
+    ...(price ? [
+      { g: 'Google', id: 'g-pay', t: 'Set up a payments profile',
+        d: 'Needed before a game can cost money. Play Console → <b>Settings</b> → <b>Payments profile</b> (or Setup → Monetization setup) → create it with your name, address, bank account and U.S. tax info. Google keeps 15% of your first $1 million a year.',
+        auto: null, link: 'https://play.google.com/console' }
+    ] : []),
     { g: 'Google', id: 'g-create', t: 'Create the app in Play Console',
-      d: `Create app · English (United States) · Game · Free or Paid (can’t switch later) · tick the declarations.${val('App name', a.name)}`,
+      d: `Create app · English (United States) · Game · <b>${price ? 'Paid' : 'Free'}</b> · tick the declarations.${val('App name', a.name)}${price ? '' : '<br>Free is for good on Google Play: a game that has gone out free can never become paid.'}`,
       auto: gRelease ? true : null, link: 'https://play.google.com/console' },
+    ...(price ? [
+      { g: 'Google', id: 'g-price', t: `Set the price: $${price}`,
+        d: 'Play Console → your app → <b>Monetize with Play</b> → Products → <b>App pricing</b> → Make your app paid (if it asks) → <b>Set price</b> → USD ' + esc(price) + ' → Use local prices → Save. Do it before the game goes out to anyone: once it has been free, it can never become paid.',
+        auto: null, link: 'https://play.google.com/console' }
+    ] : []),
     { g: 'Google', id: 'g-build', t: 'Build the first .aab', d: 'When it’s green, open the run → Artifacts → google-play-… and open the zip in Files.', auto: gRelease ? true : null, go: 'android-only' },
     { g: 'Google', id: 'g-first', t: 'Upload it by hand (once)',
       d: 'Play Console → your app → Test and release → Testing → <b>Internal testing</b> → Create new release → keep Google-managed signing → Upload the .aab → Next → Save. Until this is done, runs say “Package not found”.',
@@ -4604,7 +4644,7 @@ function renderSteps() {
     html += `<div class="stp ${d ? 'done' : ''} ${nexts.has(s.id) ? 'next' : ''}" id="step-${s.id}">
       <input type="checkbox" data-ck="${s.id}" ${d ? 'checked' : ''} ${s.auto === true || s.auto === false ? 'disabled' : ''} aria-label="Done">
       <div class="sbody"><b>${n}. ${esc(s.t)}${tag}</b><small>${s.d}</small>
-        ${s.go || s.link || s.btn ? `<div class="sbtns">${s.go ? `<button class="btn" data-sgo="${s.go}">${ic(s.g === 'Apple' ? 'bolt' : 'play')}Start</button>` : ''}${(s.btn || []).map(([l], i) => `<button class="btn ghost" data-sbtn="${s.id}:${i}">${esc(l)}</button>`).join('')}${s.link ? `<a class="btn ghost" href="${s.link}" target="_blank" rel="noopener">Open ${s.link.includes('apple') ? 'App Store Connect' : 'Play Console'}</a>` : ''}</div>` : ''}
+        ${s.go || s.link || s.btn ? `<div class="sbtns">${s.go ? `<button class="btn" data-sgo="${s.go}">${ic(s.g === 'Apple' ? 'bolt' : 'play')}Start</button>` : ''}${(s.btn || []).map(([l], i) => `<button class="btn ghost" data-sbtn="${s.id}:${i}">${esc(l)}</button>`).join('')}${s.link ? `<a class="btn ghost" href="${s.link}" target="_blank" rel="noopener">Open ${s.linkLabel || (s.link.includes('apple') ? 'App Store Connect' : 'Play Console')}</a>` : ''}</div>` : ''}
       </div></div>`;
   }
   html += '</div>';
