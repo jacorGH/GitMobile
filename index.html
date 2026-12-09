@@ -3109,10 +3109,10 @@ const STORE_KEYS = [
   { name: 'MATCH_GIT_USER', group: 'Signing', optional: true, help: 'The GitHub username that token belongs to.' },
   { name: 'MATCH_PASSWORD', group: 'Signing', help: 'The password the certificates are encrypted with (the same one, if you already use match).' },
   { name: 'PLAY_SERVICE_ACCOUNT_JSON', group: 'Google Play', file: true, help: 'The JSON key of a Google Cloud service account that Play Console → Users and permissions has invited with release rights. Only needed to upload to Google Play automatically.' },
-  { name: 'REVIEW_FIRST_NAME', group: 'App Review contact', optional: true, help: 'Who Apple’s reviewer contacts about a submission. Only Apple sees these four.' },
-  { name: 'REVIEW_LAST_NAME', group: 'App Review contact', optional: true, help: '' },
-  { name: 'REVIEW_PHONE', group: 'App Review contact', optional: true, help: 'With the country code, like +1 555 555 0100.' },
-  { name: 'REVIEW_EMAIL', group: 'App Review contact', optional: true, help: '' }
+  { name: 'REVIEW_FIRST_NAME', group: 'App Review contact', optional: 'submit', help: 'Who Apple’s reviewer contacts about a submission. Apple requires all four before you submit for review (sending the listing works without them). Only Apple sees them; they are never on the store page.' },
+  { name: 'REVIEW_LAST_NAME', group: 'App Review contact', optional: 'submit', help: '' },
+  { name: 'REVIEW_PHONE', group: 'App Review contact', optional: 'submit', help: 'Any number you answer, with + and the country code, like +1 555 555 0100. Only Apple’s reviewer sees it, and only calls if something about the game is unclear.' },
+  { name: 'REVIEW_EMAIL', group: 'App Review contact', optional: 'submit', help: '' }
 ];
 
 // ---- small helpers ----
@@ -3246,8 +3246,8 @@ async function loadOrgKeys(org) {
   STORE_KEYS.forEach((k, i) => {
     if (k.group !== group) { if (group) html += '</div>'; group = k.group; html += `<div class="sub-h">${esc(group)}</div><div class="card">`; }
     const h = have.get(k.name);
-    html += `<button class="srcrow keyrow" data-k="${i}"><span class="ico" style="color:${h ? 'var(--add)' : k.optional ? 'var(--muted)' : 'var(--del)'}">${ic(h ? 'check' : k.optional ? 'clock' : 'x')}</span>
-      <div class="rmain"><div class="rname mono">${esc(k.name)}</div><div class="rsub"><span class="meta">${h ? 'Set ' + timeAgo(h.updated_at) : k.optional ? 'Optional' : 'Missing'}</span></div></div>${ic('chevron')}</button>`;
+    html += `<button class="srcrow keyrow" data-k="${i}"><span class="ico" style="color:${h ? 'var(--add)' : k.optional === 'submit' ? 'var(--mod)' : k.optional ? 'var(--muted)' : 'var(--del)'}">${ic(h ? 'check' : k.optional ? 'clock' : 'x')}</span>
+      <div class="rmain"><div class="rname mono">${esc(k.name)}</div><div class="rsub"><span class="meta">${h ? 'Set ' + timeAgo(h.updated_at) : k.optional === 'submit' ? 'Needed before you submit to Apple' : k.optional ? 'Optional' : 'Missing'}</span></div></div>${ic('chevron')}</button>`;
   });
   box.innerHTML = html + '</div>';
   box.querySelectorAll('.keyrow').forEach(b => b.onclick = () => editOrgKey(org, STORE_KEYS[+b.dataset.k]));
@@ -4559,7 +4559,7 @@ function releaseSteps() {
     { g: 'Apple', id: 'a-testflight', t: 'Build for TestFlight',
       d: 'About 15 minutes on GitHub, then Apple processes it (about 30 more) and emails you. Install it with the TestFlight app and play it.', auto: tf, go: 'ios' },
     { g: 'Apple', id: 'a-listing', t: 'Send the App Store listing', d: 'Text and screenshots, without submitting. Check the page in App Store Connect.', auto: inReview ? true : null, go: 'apple-listing' },
-    { g: 'Apple', id: 'a-submit', t: 'Submit to App Review', d: 'Apple usually answers within a day or two; Store status shows where it is.', auto: inReview || null, go: 'apple-submit' },
+    { g: 'Apple', id: 'a-submit', t: 'Submit to App Review', d: 'First fill in all four App Review contact values in Studio → Store keys (first and last name, email, and a phone with + and the country code): Apple won’t accept a submission without them, and only its reviewer sees them. Apple usually answers within a day or two; Store status shows where it is.', auto: inReview || null, go: 'apple-submit' },
 
     { g: 'Google', id: 'g-key', t: 'Make the Android upload key (once)',
       d: 'Only ever once per game: Google ties the game to this key. Keep the ANDROID_KEY_PASSWORD GitMobile showed you in your password manager.',
