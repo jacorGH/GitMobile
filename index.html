@@ -256,6 +256,12 @@ main.flush{padding-bottom:0;overflow:hidden}
 .seg{display:flex;gap:6px;margin:0 0 8px}
 .seg button{flex:1;padding:8px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font:inherit;font-weight:700;color:var(--muted)}
 .seg button.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.shtrio{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
+.shlab{font-size:11.5px;font-weight:700;color:var(--muted);margin-bottom:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shpv canvas{display:block;width:100%;height:auto;border-radius:6px;background:#000}
+.shsz{font-size:11.5px;color:var(--muted);margin-top:3px;font-family:var(--mono)}
+.shadj{display:block;font-size:14px;margin-top:8px}.shadj input[type=range]{width:100%}
+.hbtn:disabled{opacity:.35}
 .lf{display:block;margin-top:12px}
 .lf-top{display:flex;align-items:baseline;gap:8px;margin-bottom:5px}
 .lf-top b{font-size:14.5px}.lf-top small{color:var(--muted);font-size:12px;flex:1}
@@ -439,6 +445,7 @@ a.btn{text-decoration:none;display:flex;align-items:center;justify-content:cente
     <section id="scr-brief" class="scr"><div class="pad" id="brief-body"></div></section>
     <section id="scr-convert" class="scr"><div class="pad" id="convert-body"></div></section>
     <section id="scr-release" class="scr"><div class="pad" id="release-body"></div></section>
+    <section id="scr-shots" class="scr"><div class="pad" id="shots-body"></div></section>
   </main>
 </div>
 <button id="fab" hidden></button>
@@ -3466,7 +3473,7 @@ function finishGame(g, ctx, box) {
   const pw = ctx.androidPw;
   const steps = g.converted ? [
     `The game is publishing now (about a minute). Then its ${g.full ? 'new home' : 'store page'} appears at <a href="${esc(site)}" target="_blank" rel="noopener">${esc(site)}</a>.`,
-    'In Release, check the store listing (drafted from the README when there was one) and add screenshots from the Screenshot Maker.',
+    'In Release, check the store listing (drafted from the README when there was one) and add screenshots in Release → Screenshots.',
     'Run <b>Android upload key (once)</b> from the Release screen.',
     'Before the first submission, do the one-time store steps; the Release screen lists them.'
   ] : [
@@ -3663,8 +3670,18 @@ async function squareIcon(bytes, size, bg) {
 // A PNG with no alpha channel at all: Apple rejects app icons that have one, even a fully opaque one, and a
 // canvas always saves with one
 async function pngRGB(rgba, w, h) {
-  const raw = new Uint8Array((w * 3 + 1) * h);
-  for (let y = 0, o = 0; y < h; y++) { raw[o++] = 0; for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; raw[o++] = rgba[i]; raw[o++] = rgba[i + 1]; raw[o++] = rgba[i + 2]; } }
+  // each row is stored as is, as the change from its left neighbour, or as the change from the row above: whichever
+  // packs smallest (screenshots come out about half the size of unfiltered ones)
+  const stride = w * 3, raw = new Uint8Array((stride + 1) * h);
+  const cur = new Uint8Array(stride), prev = new Uint8Array(stride), sub = new Uint8Array(stride), up = new Uint8Array(stride);
+  const cost = a => { let n = 0; for (let i = 0; i < a.length; i++) { const v = a[i]; n += v < 128 ? v : 256 - v; } return n; };
+  for (let y = 0; y < h; y++) {
+    for (let x = 0, i = y * w * 4, j = 0; x < w; x++, i += 4, j += 3) { cur[j] = rgba[i]; cur[j + 1] = rgba[i + 1]; cur[j + 2] = rgba[i + 2]; }
+    for (let i = 0; i < stride; i++) { sub[i] = cur[i] - (i >= 3 ? cur[i - 3] : 0); up[i] = cur[i] - prev[i]; }
+    const cn = cost(cur), cs = cost(sub), cu = cost(up), o = y * (stride + 1);
+    if (cu <= cs && cu <= cn) { raw[o] = 2; raw.set(up, o + 1); } else if (cs <= cn) { raw[o] = 1; raw.set(sub, o + 1); } else { raw[o] = 0; raw.set(cur, o + 1); }
+    prev.set(cur);
+  }
   const z = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
   const T = pngRGB.crc || (pngRGB.crc = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; }));
   const chunk = (type, data) => {
@@ -4002,7 +4019,7 @@ const LISTING_FIELDS = [
   ['shortDescription', 'Short description', 80, 'Google Play'], ['description', 'Description', 4000, 'Both stores', true],
   ['keywords', 'Keywords', 100, 'App Store · comma-separated, no spaces'], ['whatsNew', 'What’s new', 500, 'This version · both stores', true]
 ];
-const SHOT_KINDS = { 'iphone-large': 'iPhone large', 'iphone-medium': 'iPhone medium', 'google-play': 'Google Play' };
+const SHOT_KINDS = { 'iphone-medium': 'iPhone 6.3″', 'iphone-large': 'iPhone 6.9″', 'google-play': 'Google Play' };
 const REL = {};   // state of the Release screen
 async function showRelease() {
   go('release'); setHeader('Release', S.repo.name, [{ icon: 'refresh', label: 'Refresh', fn: showRelease }]);
@@ -4066,8 +4083,7 @@ function renderRelease() {
       <div class="srcrow"><span class="ico">${ic('image')}</span><div class="rmain"><div class="rname">Icons and feature graphic</div><div class="rsub">
         <span class="meta">Icon ${S.byPath.has('web/icons/icon-1024.png') ? '✓' : '✗'}</span> · <span class="meta" style="color:${S.byPath.has('store/play-icon.png') ? 'inherit' : 'var(--del)'}">Play icon ${S.byPath.has('store/play-icon.png') ? '✓' : 'missing'}</span> · <span class="meta" style="color:${S.byPath.has('store/feature-graphic.png') ? 'inherit' : 'var(--del)'}">Feature graphic ${S.byPath.has('store/feature-graphic.png') ? '✓' : 'missing'}</span></div></div></div>
     </div>
-    <div class="row2"><button class="btn ghost" id="rl-shots">${ic('zip')}Add screenshots</button><button class="btn ghost" id="rl-pics">${ic('image')}Icon / graphic</button></div>
-    <input type="file" id="rl-zip" accept=".zip,application/zip" hidden><input type="file" id="rl-png" accept="image/png,image/jpeg" hidden>
+    <div class="row2"><button class="btn ghost" id="rl-shots">${ic('image')}Screenshots</button><button class="btn ghost" id="rl-pics">${ic('image')}Icon / graphic</button></div>
 
     <h3 class="sec-h">Send it</h3>
     <div class="hint" style="margin:-4px 4px 10px">Each button starts a workflow in the release repository. Save and let the publish finish first (watch it below).</div>
@@ -4098,13 +4114,8 @@ function renderRelease() {
   $('#rl-langs').querySelectorAll('button').forEach(b => b.onclick = () => { REL.lang = b.dataset.l; renderRelease(); });
   $('#rl-save').onclick = saveListing;
   $('#rl-bump').onclick = bumpVersion;
-  $('#rl-shots').onclick = () => { const i = $('#rl-zip'); i.value = ''; i.click(); };
-  $('#rl-zip').onchange = e => e.target.files.length && importShots([...e.target.files]);
-  $('#rl-pics').onclick = () => sheetMenu('Pictures', [
-    { label: 'App icon', sub: '1024 × 1024 PNG, no transparency, no rounded corners', icon: 'image', fn: () => pickPicture('web/icons/icon-1024.png', 1024, 1024) },
-    { label: 'Google Play icon', sub: '512 × 512 PNG', icon: 'image', fn: () => pickPicture('store/play-icon.png', 512, 512) },
-    { label: 'Google Play feature graphic', sub: '1024 × 500 PNG or JPEG', icon: 'image', fn: () => pickPicture('store/feature-graphic.png', 1024, 500) }
-  ]);
+  $('#rl-shots').onclick = showShots;
+  $('#rl-pics').onclick = picturesMenu;
   $('#release-body').querySelectorAll('[data-go]').forEach(b => b.onclick = () => releaseAction(b.dataset.go));
   if ($('#rl-bf-top')) $('#rl-bf-top').onclick = updateBuildFiles;
   renderSteps(); loadRuns();
@@ -4148,7 +4159,16 @@ async function importShots(zips) {
       const where = (parts.join('/') + '/' + file).toLowerCase();
       const kind = /store large|appstore-large|iphone-large/.test(where) ? 'iphone-large' : /store medium|appstore-medium|iphone-medium/.test(where) ? 'iphone-medium' : /google ?play|googleplay/.test(where) ? 'google-play' : /appstore\./.test(where) ? 'iphone-large' : null;
       if (!lang || !REL.langs.includes(lang) || !kind) continue;
-      found.push({ path: `store/screenshots/${lang}/${kind}/${file}`, bytes: await e.async('uint8array') });
+      let bytes = await e.async('uint8array'), name = file;
+      if (kind !== 'google-play') {   // older zips kept the phone's own size: Apple needs exactly 6.9″ and 6.3″ sizes
+        const bmp = await createImageBitmap(new Blob([bytes])).catch(() => null);
+        if (bmp && !SHOT_SPEC[kind].keep.some(([a, b]) => a === bmp.width && b === bmp.height)) {
+          const it = { w: bmp.width, h: bmp.height, blank: false }; shotAnalyze(it, bmp);
+          const f = await shotBytes(kind, it, bmp); bytes = f.bytes; name = file.replace(/\.[^.]+$/, '.' + f.ext);
+        }
+        bmp?.close?.();
+      }
+      found.push({ path: `store/screenshots/${lang}/${kind}/${name}`, bytes });
     }
   }
   if (!found.length) return toast('No screenshots found. Use the zip from the Store Screenshot Maker.', 'err');
@@ -4156,19 +4176,283 @@ async function importShots(zips) {
   const old = S.tree.filter(x => x.type === 'blob' && folders.some(d => dirName(x.path) === d) && !found.some(f => f.path === x.path));
   const summary = folders.map(d => `${d.split('/').slice(2).join(' ')}: ${found.filter(x => dirName(x.path) === d).length}`).join(', ');
   if (!await ask({ title: `Add ${found.length} screenshots?`, message: `${summary}.${old.length ? ` The ${old.length} already in those folders will be replaced.` : ''}`, ok: 'Add' })) return;
-  if (await commitHere([...found, ...old.map(x => ({ path: x.path, delete: true, mode: x.mode, type: x.type }))], `Screenshots: ${summary}`)) renderRelease();
+  if (await commitHere([...found, ...old.map(x => ({ path: x.path, delete: true, mode: x.mode, type: x.type }))], `Screenshots: ${summary}`)) afterRelSave();
 }
+// any picture works: it is cropped to the right shape (centred) and saved without transparency, which both stores want
 async function pickPicture(path, w, h) {
-  const i = $('#rl-png'); i.value = '';
-  i.onchange = async e => {
-    const f = e.target.files[0]; if (!f) return;
-    const bytes = new Uint8Array(await f.arrayBuffer());
-    const img = await createImageBitmap(new Blob([bytes])).catch(() => null);
-    if (!img) return toast("Couldn't read that picture", 'err');
-    if (img.width !== w || img.height !== h) return toast(`That picture is ${img.width} × ${img.height}; it must be ${w} × ${h}`, 'err');
-    if (await commitHere([{ path, bytes }], `Update ${baseName(path)}`)) renderRelease();
+  const [f] = await pickFiles('image/*');
+  const img = await createImageBitmap(f).catch(() => null);
+  if (!img) return toast("Couldn't read that picture", 'err');
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d'); x.fillStyle = REL.app?.colors?.background || '#000'; x.fillRect(0, 0, w, h);
+  const s = Math.max(w / img.width, h / img.height), dw = img.width * s, dh = img.height * s;
+  x.imageSmoothingQuality = 'high'; x.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh); img.close?.();
+  const bytes = await pngRGB(x.getImageData(0, 0, w, h).data, w, h);
+  if (await commitHere([{ path, bytes }], `Update ${baseName(path)}`)) afterRelSave();
+}
+function pickFiles(accept, multiple = false) {
+  return new Promise(res => {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.multiple = multiple; i.hidden = true;
+    i.onchange = () => { const f = [...i.files]; i.remove(); if (f.length) res(f); };
+    document.body.appendChild(i); i.click();
+  });
+}
+const afterRelSave = () => S.screen === 'shots' ? renderShots() : renderRelease();
+function picturesMenu() {
+  sheetMenu('Pictures', [
+    { label: 'Google Play feature graphic', sub: 'Made from your icon, name and colours (1024 × 500)', icon: 'image', fn: makeFeatureGraphic },
+    { label: 'Google Play icon from the app icon', sub: '512 × 512', icon: 'image', fn: makePlayIcon },
+    { label: 'App icon', sub: 'Pick a square picture: no rounded corners (the stores round them)', icon: 'image', fn: () => pickPicture('web/icons/icon-1024.png', 1024, 1024) },
+    { label: 'Google Play icon from a picture', sub: '512 × 512', icon: 'image', fn: () => pickPicture('store/play-icon.png', 512, 512) },
+    { label: 'Feature graphic from a picture', sub: 'Cropped to 1024 × 500', icon: 'image', fn: () => pickPicture('store/feature-graphic.png', 1024, 500) }
+  ]);
+}
+async function repoBytes(path) { const e = S.byPath.get(path); return e ? b64ToBytes((await gh(`${R()}/git/blobs/${e.sha}`)).content) : null; }
+
+/* ---------- Screenshots, made here from the iPhone's own screenshots ---------- */
+// What the stores take (December 2026):
+//   Apple: at least one "iPhone with Dynamic Island (medium display)" screenshot, 6.3-inch (1179 × 2556), is required
+//     to submit; it is what most iPhones show. A large set is asked for too: 6.9-inch (1320 × 2868, or 1290 × 2796).
+//     1–10 of each, the same pictures in both. (iPhone Duo sizes join in April 2027, for builds made with the iOS 27.1
+//     SDK or later.) No iPad screenshots: the
+//     build is iPhone-only (TARGETED_DEVICE_FAMILY=1), so an iPad runs it in iPhone size.
+//   Google Play: 2–8 phone screenshots, each side 320–3840 px, no more than twice as tall as wide, PNG or JPEG without
+//     transparency, 8 MB at most. Plus a 512 × 512 icon and a 1024 × 500 feature graphic. Tablet shots are optional.
+//   Both: a language with no screenshots of its own shows the first language's.
+const SHOT_SPEC = {
+  'iphone-medium': { W: 1179, H: 2556, keep: [[1179, 2556]], max: 10, label: 'App Store · 6.3″' },
+  'iphone-large': { W: 1320, H: 2868, keep: [[1320, 2868], [1290, 2796]], max: 10, label: 'App Store · 6.9″' },
+  'google-play': { max: 8, min: 2, label: 'Google Play' }
+};
+const SH = { items: [], lang: null, mode: 'replace', n: 0 };
+const shotsIn = (l, k) => S.tree.filter(x => x.type === 'blob' && x.path.startsWith(`store/screenshots/${l}/${k}/`) && /\.(png|jpe?g)$/i.test(x.path));
+
+function showShots() {
+  if (!REL.app) return showRelease();
+  go('shots'); setHeader('Screenshots', S.repo.name);
+  if (!SH.lang || !REL.langs.includes(SH.lang)) SH.lang = REL.langs[0];
+  renderShots();
+}
+function renderShots() {
+  const langs = REL.langs, first = langs[0], F = first.toUpperCase(), has = p => S.byPath.has(p);
+  const need = (n, ok, text) => `<span class="meta" style="color:${ok ? 'inherit' : 'var(--del)'}">${text}${ok && n ? ' ✓' : ''}</span>`;
+  const rows = langs.map(l => {
+    const a = shotsIn(l, 'iphone-large').length, m = shotsIn(l, 'iphone-medium').length, g = shotsIn(l, 'google-play').length, main = l === first;
+    const parts = [
+      need(m, main ? m >= 1 : true, `Apple 6.3″: ${m}/10${main && !m ? ' (needs 1+)' : ''}`),
+      need(a, main ? a >= 1 : true, `6.9″: ${a}/10${main && !a ? ' (needs 1+)' : ''}`),
+      need(g, main ? g >= 2 : g !== 1, `Google: ${g}/8${(main && g < 2) || (!main && g === 1) ? ' (needs 2+)' : ''}`)
+    ];
+    return `<div class="srcrow"><span class="ico">${ic('image')}</span><div class="rmain"><div class="rname">${l.toUpperCase()}${main ? '' : ` <small class="meta">· without its own, shows the ${F} ones</small>`}</div><div class="rsub" style="flex-wrap:wrap;gap:2px 8px">${parts.join('')}</div></div></div>`;
+  }).join('');
+  const pic = (p, label, act, actLabel) => `<div class="srcrow"><span class="ico">${ic(has(p) ? 'check' : 'x')}</span><div class="rmain"><div class="rname">${label}</div><div class="rsub"><span class="meta" style="color:${has(p) ? 'inherit' : 'var(--del)'}">${has(p) ? 'Added' : 'Missing: Google needs it'}</span></div></div>${act ? `<button class="linkbtn" data-pic="${act}" style="padding:0 6px">${actLabel}</button>` : ''}</div>`;
+  const L = SH.lang, have = { 'iphone-large': shotsIn(L, 'iphone-large').length, 'iphone-medium': shotsIn(L, 'iphone-medium').length, 'google-play': shotsIn(L, 'google-play').length };
+  const haveAny = Object.values(have).some(Boolean), n = SH.items.length;
+  $('#shots-body').innerHTML = `
+    <h3 class="sec-h" style="margin-top:4px">What the stores need</h3>
+    <div class="card">${rows}
+      ${pic('web/icons/icon-1024.png', 'App icon · 1024×1024', 'icon', 'Change')}
+      ${pic('store/play-icon.png', 'Play icon · 512×512', 'play', has('store/play-icon.png') ? 'Remake' : 'Make it')}
+      ${pic('store/feature-graphic.png', 'Feature graphic · 1024×500', 'feature', has('store/feature-graphic.png') ? 'Remake' : 'Make it')}
+    </div>
+    <div class="hint" style="margin:-4px 4px 0">No iPad screenshots needed: the game is built for iPhone, and an iPad runs it in iPhone size. Google tablet screenshots are optional.</div>
+
+    <h3 class="sec-h">Add screenshots</h3>
+    <div class="seg" id="sh-langs">${langs.map(l => `<button class="${l === L ? 'on' : ''}" data-l="${l}">${l.toUpperCase()}</button>`).join('')}</div>
+    <button class="btn" id="sh-pick">${ic('image')}Choose ${L.toUpperCase()} screenshots</button>
+    <div class="hint">Take them on your iPhone in the game: the TestFlight app, or the game added to your Home Screen (Safari's bars would show in Safari). ${L === first ? '' : `Switch the game to ${L === 'es' ? 'Español' : L.toUpperCase()} first. `}Each one becomes the App Store 6.3″ size (the one Apple requires) and 6.9″ size, and a Google Play copy, with the time and battery painted over.</div>
+    ${n && haveAny ? `<div class="seg" id="sh-mode" style="margin-top:12px"><button class="${SH.mode === 'replace' ? 'on' : ''}" data-m="replace">Replace the ${Math.max(...Object.values(have))} there</button><button class="${SH.mode === 'add' ? 'on' : ''}" data-m="add">Add after them</button></div>` : ''}
+    <div id="sh-cards" style="margin-top:12px"></div>
+    ${n ? `<button class="btn" id="sh-save">${ic('upload')}Save ${n} screenshot${n > 1 ? 's' : ''} to the game</button><div class="hint" style="text-align:center">Saving publishes to the release repository. Then send the listings from Release.</div>` : ''}
+    <h3 class="sec-h">Other ways</h3>
+    <div class="card"><button class="srcrow keyrow" id="sh-zip"><span class="ico">${ic('zip')}</span><div class="rmain"><div class="rname">Add a zip from the Store Screenshot Maker</div><div class="rsub"><span class="meta">Replaces the screenshots in the folders it has</span></div></div>${ic('chevron')}</button>
+      ${haveAny ? `<button class="srcrow keyrow" id="sh-clear"><span class="ico">${ic('trash')}</span><div class="rmain"><div class="rname">Remove the ${L.toUpperCase()} screenshots</div><div class="rsub"><span class="meta">From this game's folders (the stores keep theirs until you send a listing)</span></div></div>${ic('chevron')}</button>` : ''}</div>`;
+  $('#sh-langs').querySelectorAll('button').forEach(b => b.onclick = () => { if (SH.items.length && b.dataset.l !== SH.lang) SH.items.forEach(it => it.lang = b.dataset.l); SH.lang = b.dataset.l; renderShots(); });
+  $('#sh-mode')?.querySelectorAll('button').forEach(b => b.onclick = () => { SH.mode = b.dataset.m; renderShots(); });
+  $('#sh-pick').onclick = async () => { const files = await pickFiles('image/*', true); await addShots(files); };
+  if ($('#sh-save')) $('#sh-save').onclick = saveShots;
+  $('#sh-zip').onclick = async () => importShots(await pickFiles('.zip,application/zip', true));
+  if ($('#sh-clear')) $('#sh-clear').onclick = clearShots;
+  $('#shots-body').querySelectorAll('[data-pic]').forEach(b => b.onclick = () => ({ icon: () => pickPicture('web/icons/icon-1024.png', 1024, 1024), play: makePlayIcon, feature: makeFeatureGraphic })[b.dataset.pic]());
+  const box = $('#sh-cards'); SH.items.forEach((it, i) => box.appendChild(shotCard(it, i)));
+}
+
+// ---- reading a screenshot: where the status bar and the home bar end (rows of one colour at the edges) ----
+async function addShots(files) {
+  const p = files.length > 1 ? progressSheet('Reading screenshots') : null;
+  for (const [i, f] of files.entries()) {
+    p && p(`${i + 1} of ${files.length}`, i / files.length);
+    const bmp = await createImageBitmap(f).catch(() => null);
+    if (!bmp) { toast(`Couldn't open ${f.name}`, 'err'); continue; }
+    if (bmp.width > bmp.height) { bmp.close?.(); toast(`${f.name} is sideways: use screenshots taken upright`, 'err'); continue; }
+    const it = { id: ++SH.n, file: f, name: (f.name || 'screenshot').replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'shot', w: bmp.width, h: bmp.height, blank: true };
+    shotAnalyze(it, bmp);
+    const t = document.createElement('canvas'); t.width = 360; t.height = Math.round(360 * it.h / it.w);
+    const tx = t.getContext('2d'); tx.imageSmoothingQuality = 'high'; tx.drawImage(bmp, 0, 0, t.width, t.height); it.thumb = t;
+    bmp.close?.();
+    SH.items.push(it);
+  }
+  if (p) closeSheet();
+  renderShots();
+}
+function shotAnalyze(it, bmp) {
+  const { w, h } = it, cap = Math.round(h * 0.075), capB = Math.round(h * 0.05);
+  const near = (a, b) => Math.abs(a[0] - b[0]) < 7 && Math.abs(a[1] - b[1]) < 7 && Math.abs(a[2] - b[2]) < 7;
+  const strip = (y0, rows) => { const c = document.createElement('canvas'); c.width = w; c.height = rows; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(bmp, 0, -y0); const d = x.getImageData(0, 0, w, rows).data; c.width = c.height = 0; return (px, py) => { const i = (py * w + px) * 4; return [d[i], d[i + 1], d[i + 2]]; }; };
+  const T = strip(0, cap), band = T(4, 4);
+  let y = 0; while (y < cap && near(T(4, y), band) && near(T(w - 5, y), band)) y++;
+  it.top = it.autoTop = (y >= h * 0.045 && y < cap) ? y : Math.round(h * 0.065);
+  it.band = band;
+  const B = strip(h - capB, capB), low = B(w >> 1, capB - 2);
+  let b = 0; while (b < capB && near(B(w >> 1, capB - 1 - b), low) && near(B(4, capB - 1 - b), low)) b++;
+  it.bottom = it.autoBottom = b >= h * 0.02 ? b : 0;
+}
+// where the picture goes in each copy, in full-size pixels
+function shotGeom(kind, it) {
+  const { w, h } = it, top = it.blank ? it.top : 0;
+  if (kind === 'google-play') { const y0 = it.top; let y1 = h - it.bottom; if (y1 - y0 > 2 * w) y1 = y0 + 2 * w; return { W: w, H: y1 - y0, src: [0, y0, w, y1 - y0], dst: [0, 0, w, y1 - y0], paint: 0 }; }
+  const sp = SHOT_SPEC[kind];
+  if (sp.keep.some(([a, b]) => a === w && b === h)) return { W: w, H: h, src: [0, 0, w, h], dst: [0, 0, w, h], paint: top };
+  const { W, H } = sp;
+  if (w / h > W / H + 0.02) { const s = H / h, dw = Math.round(w * s); return { W, H, src: [0, 0, w, h], dst: [Math.round((W - dw) / 2), 0, dw, H], paint: Math.round(top * s) }; }   // an older iPhone: margins at the sides
+  const s = W / w, dh = Math.round(h * s);   // the few rows of difference come off (or go onto) the top, under the painted band
+  return { W, H, src: [0, 0, w, h], dst: [0, H - dh, W, dh], paint: top ? Math.max(0, H - dh + Math.round(top * s)) : 0 };
+}
+function shotPaint(kind, it, src, k = 1) {
+  const g = shotGeom(kind, it), r = src.width / it.w;
+  const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(g.W * k)); c.height = Math.max(1, Math.round(g.H * k));
+  const x = c.getContext('2d'); x.fillStyle = `rgb(${it.band.join(',')})`; x.fillRect(0, 0, c.width, c.height);
+  x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+  x.drawImage(src, g.src[0] * r, g.src[1] * r, g.src[2] * r, g.src[3] * r, g.dst[0] * k, g.dst[1] * k, g.dst[2] * k, g.dst[3] * k);
+  if (g.paint) x.fillRect(0, 0, c.width, Math.round(g.paint * k));
+  return { c, W: g.W, H: g.H };
+}
+function shotCard(it, i) {
+  const card = document.createElement('div'); card.className = 'card'; card.style.padding = '10px 12px';
+  card.innerHTML = `<div style="display:flex;align-items:center;gap:6px"><b style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${String(i + 1).padStart(2, '0')} · ${esc(it.name)}</b>
+      <button class="hbtn" data-a="up" aria-label="Move up" ${i ? '' : 'disabled'}>↑</button><button class="hbtn" data-a="down" aria-label="Move down" ${i < SH.items.length - 1 ? '' : 'disabled'}>↓</button><button class="hbtn" data-a="x" aria-label="Remove">${ic('x')}</button></div>
+    <div class="shtrio">${Object.keys(SHOT_SPEC).map(k => `<div><div class="shlab">${SHOT_SPEC[k].label}</div><div class="shpv" data-k="${k}"></div><div class="shsz" data-s="${k}"></div></div>`).join('')}</div>
+    <details style="margin-top:8px"><summary class="linkbtn" style="list-style:none">Adjust</summary>
+      <label class="shadj"><span data-v="top"></span><input type="range" min="0" max="${Math.round(it.h * 0.12)}" value="${it.top}" data-r="top"></label>
+      <label class="shadj"><span data-v="bottom"></span><input type="range" min="0" max="${Math.round(it.h * 0.08)}" value="${it.bottom}" data-r="bottom"></label>
+      <label class="shadj" style="display:flex;gap:8px;align-items:center"><input type="checkbox" ${it.blank ? 'checked' : ''} data-r="blank"> Paint over the time and battery (App Store copies)</label>
+    </details>`;
+  const label = { top: 'Top bar', bottom: 'Home bar (Google copy only)' };
+  const show = () => {
+    for (const key of ['top', 'bottom']) card.querySelector(`[data-v="${key}"]`).textContent = `${label[key]}: ${it[key]} px${it[key] === it['auto' + key[0].toUpperCase() + key.slice(1)] ? ' (found by itself)' : ''}`;
+    for (const k of Object.keys(SHOT_SPEC)) {
+      const g = shotGeom(k, it), pv = shotPaint(k, it, it.thumb, 240 / g.W);
+      const box = card.querySelector(`[data-k="${k}"]`); box.innerHTML = ''; box.appendChild(pv.c);
+      const ratio = g.H / g.W, ok = k !== 'google-play' || (ratio <= 2 && g.W >= 320 && g.H <= 3840);
+      card.querySelector(`[data-s="${k}"]`).innerHTML = `<span style="color:${ok ? 'inherit' : 'var(--del)'}">${g.W} × ${g.H}</span>`;
+    }
   };
-  i.click();
+  let tm; card.querySelectorAll('input[data-r]').forEach(r => r.oninput = () => { it[r.dataset.r] = r.type === 'checkbox' ? r.checked : +r.value; clearTimeout(tm); tm = setTimeout(show, 60); });
+  card.querySelectorAll('[data-a]').forEach(b => b.onclick = () => {
+    const a = b.dataset.a, j = SH.items.indexOf(it);
+    if (a === 'x') SH.items.splice(j, 1); else { const t = a === 'up' ? j - 1 : j + 1; [SH.items[j], SH.items[t]] = [SH.items[t], SH.items[j]]; }
+    renderShots();
+  });
+  show(); return card;
+}
+// the finished file for one copy: PNG without transparency; a JPEG instead if a Google copy would pass 8 MB
+async function shotBytes(kind, it, bmp) {
+  const { c } = shotPaint(kind, it, bmp, 1), x = c.getContext('2d');
+  let bytes = await pngRGB(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height), ext = 'png';
+  if (bytes.length > 7.5e6) { bytes = new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92))).arrayBuffer()); ext = 'jpg'; }
+  c.width = c.height = 0;
+  return { bytes, ext };
+}
+async function saveShots() {
+  const l = SH.lang, items = SH.items.slice(), add = SH.mode === 'add', n = items.length;
+  const plan = {}, notes = [];
+  for (const k of Object.keys(SHOT_SPEC)) {
+    const old = shotsIn(l, k), start = add ? old.length : 0, take = Math.max(0, Math.min(n, SHOT_SPEC[k].max - start));
+    plan[k] = { old, start, take };
+    if (take < n) notes.push(`${SHOT_SPEC[k].label} takes ${SHOT_SPEC[k].max} at most, so it gets ${take ? `the first ${take}` : 'none of these'}.`);
+  }
+  if (l === REL.langs[0] && plan['google-play'].start + plan['google-play'].take < 2) notes.push('Google Play needs at least 2: add another.');
+  const oldN = Math.max(...Object.values(plan).map(p => p.old.length));
+  if (!await ask({ title: `Save ${n} ${l.toUpperCase()} screenshot${n > 1 ? 's' : ''}?`, message: `${add || !oldN ? '' : `The ${oldN} already there will be replaced. `}${notes.join(' ')}`.trim() || 'Each one is saved in the App Store and Google Play sizes.', ok: 'Save' })) return;
+  const p = progressSheet('Making the store copies'), changes = [];
+  try {
+    for (const [i, it] of items.entries()) {
+      p(`Screenshot ${i + 1} of ${n}`, i / n);
+      const bmp = await createImageBitmap(it.file);
+      for (const k of Object.keys(SHOT_SPEC)) {
+        if (i >= plan[k].take) continue;
+        const f = await shotBytes(k, it, bmp);
+        changes.push({ path: `store/screenshots/${l}/${k}/${l}-${String(plan[k].start + i + 1).padStart(2, '0')}-${it.name}.${f.ext}`, bytes: f.bytes });
+      }
+      bmp.close?.();
+    }
+  } catch (e) { closeSheet(); return toast("Couldn't make the copies: " + (e.message || e), 'err'); }
+  const dels = add ? [] : Object.values(plan).flatMap(pl => pl.old).filter(x => !changes.some(c => c.path === x.path)).map(x => ({ path: x.path, delete: true, mode: x.mode, type: x.type }));
+  if (await commitHere([...changes, ...dels], `Screenshots: ${l.toUpperCase()}, ${n}`)) { SH.items = []; SH.mode = 'replace'; renderShots(); }
+}
+async function clearShots() {
+  const l = SH.lang, old = Object.keys(SHOT_SPEC).flatMap(k => shotsIn(l, k));
+  if (!old.length || !await ask({ title: `Remove the ${old.length} ${l.toUpperCase()} screenshot files?`, message: 'They come out of this game. The stores keep the ones they have until you send a listing with new ones.', ok: 'Remove', danger: true })) return;
+  if (await commitHere(old.map(x => ({ path: x.path, delete: true, mode: x.mode, type: x.type })), `Remove the ${l.toUpperCase()} screenshots`)) renderShots();
+}
+
+// ---- Google Play's icon and feature graphic, made from the game's own icon and name ----
+async function makePlayIcon() {
+  const src = await repoBytes('web/icons/icon-1024.png').catch(() => null);
+  if (!src) return toast('Add the app icon first (web/icons/icon-1024.png)', 'err');
+  if (await commitHere([{ path: 'store/play-icon.png', bytes: await squareIcon(src, 512, REL.app.colors?.background) }], 'Google Play icon from the app icon')) afterRelSave();
+}
+async function makeFeatureGraphic() {
+  const iconBytes = await repoBytes('web/icons/icon-1024.png').catch(() => null);
+  const icon = iconBytes ? await createImageBitmap(new Blob([iconBytes])).catch(() => null) : null;
+  const L = REL.listing[REL.langs[0]] || {}, col = REL.app.colors || {};
+  const st = { bg: null, text: true, name: L.name || REL.app.name || '', line: L.subtitle || L.shortDescription || '' };
+  const W = 1024, H = 500, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  const draw = () => {
+    const base = col.background || '#1d1a24', acc = col.accent || '#e0b252';
+    const rgb = h => { const m = /^#?([0-9a-f]{6})$/i.exec(String(h).trim()); const n = m ? parseInt(m[1], 16) : 0x1d1a24; return [n >> 16, (n >> 8) & 255, n & 255]; };
+    const mix = (a, b, t) => `rgb(${rgb(a).map((v, i) => Math.round(v + (rgb(b)[i] - v) * t)).join(',')})`;
+    const g = x.createLinearGradient(0, 0, W, H); g.addColorStop(0, mix(base, '#000000', 0.15)); g.addColorStop(1, mix(base, acc, 0.35));
+    x.fillStyle = g; x.fillRect(0, 0, W, H);
+    if (st.bg) { const s = Math.max(W / st.bg.width, H / st.bg.height); x.drawImage(st.bg, (W - st.bg.width * s) / 2, (H - st.bg.height * s) / 2, st.bg.width * s, st.bg.height * s); x.fillStyle = 'rgba(0,0,0,.45)'; x.fillRect(0, 0, W, H); }
+    let tx = 80;
+    if (icon) {
+      const S_ = 260, ix = 84, iy = (H - S_) / 2;
+      x.save(); x.shadowColor = 'rgba(0,0,0,.45)'; x.shadowBlur = 30; x.shadowOffsetY = 10;
+      x.beginPath(); x.roundRect(ix, iy, S_, S_, 58); x.fillStyle = '#000'; x.fill(); x.restore();
+      x.save(); x.beginPath(); x.roundRect(ix, iy, S_, S_, 58); x.clip(); x.drawImage(icon, ix, iy, S_, S_); x.restore();
+      tx = ix + S_ + 56;
+    }
+    if (st.text) {
+      const maxW = W - tx - 60; let size = 96;
+      x.textBaseline = 'alphabetic'; x.fillStyle = '#fff'; x.shadowColor = 'rgba(0,0,0,.35)'; x.shadowBlur = 12;
+      do { x.font = `800 ${size}px -apple-system, system-ui, sans-serif`; } while (x.measureText(st.name).width > maxW && (size -= 4) > 40);
+      const lines = []; x.font = '600 34px -apple-system, system-ui, sans-serif';
+      for (const word of st.line.split(/\s+/).filter(Boolean)) { const t = lines.length ? lines[lines.length - 1] + ' ' + word : word; if (lines.length && x.measureText(t).width <= maxW) lines[lines.length - 1] = t; else if (lines.length < 2) lines.push(word); }
+      const total = size + (lines.length ? 30 + lines.length * 44 : 0); let y = (H - total) / 2 + size * 0.82;
+      x.font = `800 ${size}px -apple-system, system-ui, sans-serif`; x.fillText(st.name, tx, y);
+      x.font = '600 34px -apple-system, system-ui, sans-serif'; x.fillStyle = acc; y += 30;
+      lines.forEach(t => { y += 44; x.fillText(t, tx, y - 8); });
+      x.shadowBlur = 0;
+    }
+  };
+  const open = () => {
+    draw();
+    openSheet(`<div class="sh-title">Feature graphic · 1024 × 500</div><div style="padding:0 10px 10px">
+      <img src="${c.toDataURL('image/png')}" alt="" style="width:100%;border-radius:10px;display:block">
+      <div class="hint" style="margin:8px 2px 10px">Google shows it at the top of the store page. It uses your icon, the game's name and its ${L.subtitle ? 'subtitle' : 'short description'}, in the game's colours.</div>
+      <div class="row2"><button class="btn ghost" id="fg-bg">${st.bg ? 'Plain colours' : 'Picture behind it'}</button><button class="btn ghost" id="fg-tx">${st.text ? 'No words' : 'With words'}</button></div>
+      <div class="row2" style="margin-top:8px"><button class="btn ghost" id="fg-own">Use my own picture</button><button class="btn" id="fg-ok">${ic('upload')}Save</button></div></div>`);
+    $('#fg-bg').onclick = async () => { if (st.bg) { st.bg = null; open(); } else { closeSheet(); const [f] = await pickFiles('image/*'); st.bg = await createImageBitmap(f).catch(() => null); open(); } };
+    $('#fg-tx').onclick = () => { st.text = !st.text; open(); };
+    $('#fg-own').onclick = () => { closeSheet(); pickPicture('store/feature-graphic.png', 1024, 500); };
+    $('#fg-ok').onclick = async () => {
+      closeSheet();
+      if (await commitHere([{ path: 'store/feature-graphic.png', bytes: await pngRGB(x.getImageData(0, 0, W, H).data, W, H) }], 'Google Play feature graphic')) afterRelSave();
+    };
+  };
+  open();
 }
 async function releaseAction(id) {
   if (id === 'store-status') return setupStatus();
@@ -4237,11 +4521,11 @@ function releaseSteps() {
   const missing = [];
   for (const l of langs) for (const [k, n] of [['name', 'name'], ['description', 'description'], ['shortDescription', 'short description'], ['keywords', 'keywords']])
     if (!String(REL.listing[l]?.[k] || '').trim()) missing.push(`${l.toUpperCase()} ${n}`);
-  const shotGaps = [];
-  for (const l of langs) {
-    if (!shots[l + '/iphone-large'] && !shots[l + '/iphone-medium']) shotGaps.push(`${l.toUpperCase()} iPhone`);
-    if ((shots[l + '/google-play'] || 0) < 2) shotGaps.push(`${l.toUpperCase()} Google Play (2+)`);
-  }
+  const shotGaps = [], F = langs[0];
+  if (!shots[F + '/iphone-medium']) shotGaps.push(`${F.toUpperCase()} iPhone 6.3″`);
+  if (!shots[F + '/iphone-large']) shotGaps.push(`${F.toUpperCase()} iPhone 6.9″`);
+  if ((shots[F + '/google-play'] || 0) < 2) shotGaps.push(`${F.toUpperCase()} Google Play (2+)`);
+  for (const l of langs.slice(1)) if (shots[l + '/google-play'] === 1) shotGaps.push(`${l.toUpperCase()} Google Play (2+, or none to show the ${F.toUpperCase()} ones)`);
   const appleApp = A.appleId ? true : A.missing ? false : null;
   const tf = (A.builds || []).length ? true : appleApp === false ? false : null;
   const inReview = !!(A.submission && A.submission.state && A.submission.state !== 'READY_FOR_REVIEW') ||
@@ -4257,10 +4541,10 @@ function releaseSteps() {
       d: `In <b>Listing</b> above, for every language: name, description, short description and <b>keywords</b> (Apple requires them). ★ and emoji are fine to type: publishing swaps them for •.${missing.length ? `<br><b>Missing:</b> ${esc(missing.join(', '))}` : ''}`,
       auto: !missing.length, btn: [['Go to Listing', () => $('#rl-langs')?.scrollIntoView({ behavior: 'smooth' })]] },
     { g: 'Get it ready', id: 'r-shots', t: 'Add screenshots',
-      d: `Make them with the Store Screenshot Maker, then add its zip. Apple needs an iPhone size; Google needs 2 or more per language.${shotGaps.length ? `<br><b>Missing:</b> ${esc(shotGaps.join(', '))}` : ''}`,
-      auto: !shotGaps.length, btn: [['Add screenshots', () => $('#rl-shots')?.click()]] },
+      d: `Take screenshots in the game on your iPhone, then Release → <b>Screenshots</b> → Choose. GitMobile makes every size. Apple requires the 6.3″ size and asks for 6.9″ too; Google needs 2 or more. Other languages can skip them: the stores show the ${esc(langs[0].toUpperCase())} ones.${shotGaps.length ? `<br><b>Missing:</b> ${esc(shotGaps.join(', '))}` : ''}`,
+      auto: !shotGaps.length, btn: [['Screenshots', showShots]] },
     { g: 'Get it ready', id: 'r-pics', t: 'Add the Google Play pictures',
-      d: 'Google Play icon (512 × 512) and feature graphic (1024 × 500).', auto: has('store/play-icon.png') && has('store/feature-graphic.png'), btn: [['Icon / graphic', () => $('#rl-pics')?.click()]] },
+      d: 'Google Play icon (512 × 512) and feature graphic (1024 × 500). Screenshots → <b>Make it</b> builds both from your icon, name and colours.', auto: has('store/play-icon.png') && has('store/feature-graphic.png'), btn: [['Screenshots', showShots]] },
     { g: 'Get it ready', id: 'r-publish', t: 'Let it publish',
       d: pub ? (pub.status !== 'completed' ? 'Publishing now…' : pub.conclusion === 'success' ? `Last publish worked, ${timeAgo(pub.updated_at || pub.created_at)}.` : 'The last publish failed: tap it under Latest runs to see why.') : 'Every save publishes to the release repository (about a minute).',
       auto: pub ? (pub.status === 'completed' ? pub.conclusion === 'success' : null) : null },
@@ -4326,7 +4610,7 @@ function renderSteps() {
   html += '</div>';
   html += `<details class="card" style="padding:10px 14px"><summary><b>Every update after the first release</b></summary><ol style="margin:8px 0 0;padding-left:20px;line-height:1.55;color:var(--muted);font-size:14px">
     <li>Change the game and push it.</li><li><b>New version</b> (top of this screen), then write “What’s new” in every language and Save listing.</li>
-    <li>New look? Add screenshots again.</li><li>Apple: iPhone → TestFlight, wait for Apple’s email, test, then Submit to App Review.</li>
+    <li>New look? Release → Screenshots again.</li><li>Apple: iPhone → TestFlight, wait for Apple’s email, test, then Submit to App Review.</li>
     <li>Google: Android → internal testing (answer “Yes”), test, then Google Play: release to everyone.</li>
     <li>Text or pictures only: App Store listing or Google Play listing, any time.</li></ol></details>`;
   box.innerHTML = html;
@@ -4367,7 +4651,7 @@ const RUN_FIXES = [
   { re: /Only releases with status draft may be created on draft app/i, t: 'Google only takes drafts until the first release', d: 'Run the Android build again and answer “Not yet”. Then send the draft out in Play Console → Internal testing → Review release → Start rollout.' },
   { re: /has no release of|Could not find release for version code/i, t: 'Google Play needs a release first', d: 'Upload the first .aab by hand to Internal testing, then send the listing again.', step: 'g-first' },
   { re: /version code \d+ has already been used|apkUpgradeVersionConflict/i, t: 'That build number is taken', d: 'Run the Android build again: every run gets a new number.' },
-  { re: /screenshot.{0,60}(required|missing|must|need)|(required|missing|must|need|upload).{0,60}screenshot/i, t: 'Screenshots are missing', d: 'Add screenshots (Step by step, Get it ready 2), let it publish, then submit again.', step: 'r-shots' },
+  { re: /screenshot.{0,60}(required|missing|must|need)|(required|missing|must|need|upload).{0,60}screenshot/i, t: 'Screenshots are missing', d: 'Release → Screenshots: Apple requires the 6.3″ size (and asks for 6.9″), Google at least 2. Let it publish, then send it again.', step: 'r-shots' },
   { re: /(no|missing|without|must (select|attach|add)|doesn.t have)( a| any)? build|build (is )?required/i, t: 'No TestFlight build for this version', d: 'Build for TestFlight, wait for Apple’s “completed processing” email, then submit again.', step: 'a-testflight' },
   { re: /age ?rating|App Privacy|content rights|contentRights|pricing|price tier/i, t: 'Apple’s one-time forms aren’t done', d: 'Fill in App Privacy, Age Rating, Content Rights and Pricing in App Store Connect, then submit again.', step: 'a-forms' },
   { re: /contactPhone|phone number must be in a valid format|contactEmail|contactFirstName|contactLastName/i, t: 'Apple needs the App Review contact', d: 'First and last name, email, and a phone with + and the country code (like +1 555 123 4567). Set them in Studio → Store keys → App Review contact, then run it again.' },
@@ -4873,6 +5157,7 @@ $('#btn-back').onclick = async () => {
     case 'secrets': showBrowser(); break;
     case 'studio': case 'newgame': case 'convert': showRepos(); break;
     case 'release': clearTimeout(REL.runT); showBrowser(); break;
+    case 'shots': go('release'); setHeader('Release', S.repo.name, [{ icon: 'refresh', label: 'Refresh', fn: showRelease }]); renderRelease(); break;
     case 'brief': showBrowser(); break;
     case 'status': S.repo ? showBrowser() : showRepos(); break;
     case 'editor':
