@@ -1,0 +1,37 @@
+name: Books · pull store earnings
+# Runs on the 6th and 20th of each month (monthly reports come out in the first days of the next month), and from
+# GitMobile → Business → Pull now. Writes auto/sales.json, which the Business screen reads.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 15 6,20 * *'
+permissions:
+  contents: write
+concurrency:
+  group: books
+  cancel-in-progress: false
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Pull earnings from the stores
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_VENDOR_NUMBER: ${{ vars.APPLE_VENDOR_NUMBER }}
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          GOOGLE_REPORTS_BUCKET: ${{ vars.GOOGLE_REPORTS_BUCKET }}
+        run: node tools/books.mjs auto/sales.json
+      - name: Save them
+        run: |
+          git config user.name "studio-books"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add auto/sales.json
+          if git diff --cached --quiet; then echo "Nothing new."; exit 0; fi
+          git commit -m "Earnings from the stores"
+          git pull --rebase && git push

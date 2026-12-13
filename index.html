@@ -256,6 +256,9 @@ main.flush{padding-bottom:0;overflow:hidden}
 .seg{display:flex;gap:6px;margin:0 0 8px}
 .seg button{flex:1;padding:8px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font:inherit;font-weight:700;color:var(--muted)}
 .seg button.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.bkgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0 10px}
+.bktile{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.bktile b{font-size:20px;font-variant-numeric:tabular-nums}.bktile small{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .shtrio{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
 .shlab{font-size:11.5px;font-weight:700;color:var(--muted);margin-bottom:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .shpv canvas{display:block;width:100%;height:auto;border-radius:6px;background:#000}
@@ -440,6 +443,7 @@ a.btn{text-decoration:none;display:flex;align-items:center;justify-content:cente
 
     <section id="scr-stage" class="scr"><div class="pad" id="stage-body"></div></section>
     <section id="scr-studio" class="scr"><div class="pad" id="studio-body"></div></section>
+    <section id="scr-business" class="scr"><div class="pad" id="business-body"></div></section>
     <section id="scr-newgame" class="scr"><div class="pad" id="newgame-body"></div></section>
     <section id="scr-status" class="scr"><div class="pad" id="status-body"></div></section>
     <section id="scr-brief" class="scr"><div class="pad" id="brief-body"></div></section>
@@ -3172,8 +3176,362 @@ function studioMenu() {
     { label: 'New game', sub: 'A private repo and a public release repo, linked', icon: 'game', fn: showNewGame },
     { label: 'Convert an existing game', sub: 'Move a game you already have into the studio', icon: 'swap', fn: showConvert },
     { label: 'Store status', sub: 'Where each app stands in review and testing', icon: 'clock', fn: showStatus },
+    { label: 'Business', sub: 'Earnings from each game, costs, and goals the profit pays for', icon: 'gauge', fn: showBusiness },
     { label: 'Studio setup and store keys', sub: 'Organization, template, Apple and Google keys', icon: 'key', fn: showStudio }
   ]);
+}
+
+/* ---------- Business: earnings, costs and goals ---------- */
+// Kept in a private repository on your account, studio-books (only you can see it):
+//   books.json        what you type here: earnings, costs, goals and the tax set-aside rate
+//   auto/sales.json   what the stores paid, written once or twice a month by the repository's own workflow
+//                     (tools/books.mjs), after a one-time setup of the store keys there
+// A month's earnings you type for a game and store replace the automatic ones for that same month, game and store.
+const BOOKS_REPO = 'studio-books';
+const BK = { data: null, auto: null, branch: 'main', setup: null, run: null, showAll: false };
+const booksFull = () => `${S.user.login}/${BOOKS_REPO}`;
+const bkId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const money = n => (n < 0 ? '−$' : '$') + Math.abs(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const moneyShort = n => (n < 0 ? '−$' : '$') + Math.abs(n || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
+const STORES = { apple: 'App Store', google: 'Google Play', other: 'Other' };
+const COST_KINDS = ['Store memberships', 'Mail & phone', 'Legal & business', 'Software & tools', 'Hardware', 'Marketing', 'Other'];
+const monthName = m => { const [y, mo] = m.split('-'); return new Date(+y, +mo - 1, 1).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }); };
+const BOOKS_SEED = () => ({
+  v: 1, taxRate: 0.25, sales: [],
+  costs: [
+    { id: bkId(), date: '', what: 'Apple Developer Program', category: 'Store memberships', amount: 99, repeats: 'yearly', note: 'Fill in the date you paid' },
+    { id: bkId(), date: '', what: 'Google Play developer account', category: 'Store memberships', amount: 25, repeats: 'once', note: 'Fill in the date you paid' }
+  ],
+  goals: [
+    ['Get a free EIN', 0, 'Use it instead of your Social Security number on the Apple and Google tax forms. irs.gov, about 10 minutes.'],
+    ['Separate checking account for game money', 0, 'Keeps game money apart from personal money, which makes taxes simpler. Many banks have a free one.'],
+    ['Google Voice number for the business', 0, 'A free number for Apple’s App Review contact and support, so your own number stays private.'],
+    ['Renew the Apple Developer Program', 99, 'Every year. If it lapses, the games leave the App Store. Untick Done after each renewal date.'],
+    ['P.O. box or virtual mailbox', null, 'A public address, so you can sell in the EU without showing your home address. Type in the price you’re quoted.'],
+    ['Domain name for JustForFunGames', null, 'A web address for the studio site and a matching email. Type in the price.'],
+    ['LLC and D-U-N-S number', null, 'Lets JustForFunGames, not your own name, show as the seller on the App Store. The state fee varies; D-U-N-S is free.'],
+    ['Tip-jar update for the games', 0, 'In-app tips on top of the price. It costs time, not money.']
+  ].map(([name, cost, why]) => ({ id: bkId(), name, cost, done: false, why }))
+});
+
+async function showBusiness() {
+  go('business'); setHeader('Business', 'Earnings, costs and goals', [{ icon: 'refresh', label: 'Refresh', fn: showBusiness }]);
+  const body = $('#business-body');
+  body.innerHTML = loadingHTML('Opening your books');
+  let repo;
+  try { repo = await repoExists(booksFull()); } catch (e) { body.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (S.screen !== 'business') return;
+  if (!repo) {
+    body.innerHTML = `<div class="card" style="padding:16px">
+        <b>Your books</b>
+        <div class="hint" style="margin:6px 0 12px">Earnings from each game, what the business costs, and goals the profit pays for, like a P.O. box or an LLC. Kept in a new private repository on your account, <span class="mono">${esc(booksFull())}</span>: only you can see it. It starts with your Apple and Google fees and eight goals.</div>
+        <button class="btn" id="bk-make" style="margin:0">${ic('plus')}Set up my books</button></div>`;
+    $('#bk-make').onclick = createBooks;
+    return;
+  }
+  BK.branch = repo.default_branch || 'main';
+  try { BK.data = JSON.parse(await readText(booksFull(), 'books.json')); }
+  catch (e) { body.innerHTML = `<div class="empty">Couldn't read books.json: ${esc(e.message)}</div>`; return; }
+  try { BK.auto = JSON.parse(await readText(booksFull(), 'auto/sales.json')); } catch { BK.auto = null; }
+  if (S.screen !== 'business') return;
+  renderBusiness();
+  loadBooksSetup();
+}
+async function createBooks() {
+  const b = $('#bk-make'); b.disabled = true; b.innerHTML = '<div class="spin"></div>Setting up';
+  try {
+    const files = {};
+    for (const [from, to] of [['books/books.yml', '.github/workflows/books.yml'], ['books/books.mjs', 'tools/books.mjs']]) {
+      const r = await fetch(from, { cache: 'no-store' });
+      if (!r.ok) throw new Error(`GitMobile couldn't load its ${from} (${r.status})`);
+      files[to] = await r.text();
+    }
+    await gh('/user/repos', { method: 'POST', body: JSON.stringify({ name: BOOKS_REPO, private: true, auto_init: true, description: 'Earnings, costs and goals for my games (GitMobile → Business)' }) });
+    let repo = null;
+    for (let i = 0; i < 8 && !repo; i++) { await new Promise(r => setTimeout(r, 1200)); try { repo = await gh(`/repos/${booksFull()}`); await gh(`/repos/${booksFull()}/git/ref/heads/${repo.default_branch}`); } catch { repo = null; } }
+    if (!repo) throw new Error('GitHub is still making the repository: tap ↻ in a minute');
+    files['books.json'] = JSON.stringify(BOOKS_SEED(), null, 2) + '\n';
+    files['README.md'] = `# Books\n\nEarnings, costs and goals for my games, kept by GitMobile → Business. Private.\n\n- \`books.json\`: what I type in GitMobile.\n- \`auto/sales.json\`: what the stores paid, pulled by \`.github/workflows/books.yml\` (\`tools/books.mjs\`) on the 6th and 20th of each month.\n`;
+    try { await commitTexts(booksFull(), repo.default_branch, files, 'Set up the books'); }
+    catch (e) {
+      // a token without the workflow scope can't add the workflow: start without automatic earnings
+      delete files['.github/workflows/books.yml'];
+      await commitTexts(booksFull(), repo.default_branch, files, 'Set up the books');
+      toast('Set up without automatic earnings: your token can’t add workflows (it needs the workflow scope)', 'err');
+    }
+    toast('Your books are ready', 'ok');
+  } catch (e) { toast("Couldn't set up the books: " + e.message, 'err'); }
+  showBusiness();
+}
+
+// every earnings line: typed ones, plus automatic ones that nothing typed replaces
+function bookSales() {
+  const typed = (BK.data.sales || []).map(s => ({ ...s, auto: false }));
+  const key = s => `${s.month}|${s.store}|${String(s.game).toLowerCase()}`;
+  const have = new Set(typed.map(key));
+  const auto = [];
+  for (const store of ['apple', 'google']) {
+    const months = BK.auto?.[store]?.months || {};
+    for (const [month, games] of Object.entries(months))
+      for (const [game, g] of Object.entries(games || {})) {
+        const s = { id: `auto:${store}:${month}:${game}`, month, store, game, units: g.units || 0, amount: g.amount || 0, auto: true, estimated: !!g.estimated, note: '' };
+        if (!have.has(key(s))) auto.push(s);
+      }
+  }
+  return [...typed, ...auto];
+}
+function bookTotals() {
+  const d = BK.data, sales = bookSales(), year = String(new Date().getFullYear());
+  const sum = (a, f) => a.reduce((n, x) => n + (+f(x) || 0), 0);
+  const inAll = sum(sales, s => s.amount), inYear = sum(sales.filter(s => s.month.startsWith(year)), s => s.amount);
+  const outAll = sum(d.costs || [], c => c.amount), outYear = sum((d.costs || []).filter(c => (c.date || '').startsWith(year)), c => c.amount);
+  const profit = inAll - outAll, tax = Math.max(0, profit) * (d.taxRate ?? 0.25), ready = Math.max(0, profit - tax);
+  // goals fill up in order from what's ready; a done goal is paid for (and logged as a cost)
+  let left = ready;
+  const goals = (d.goals || []).map(g => {
+    if (g.done) return { ...g, have: g.cost || 0, pct: 1 };
+    if (g.cost == null || g.cost === '') return { ...g, have: 0, pct: null };
+    const have = Math.max(0, Math.min(+g.cost, left)); left -= +g.cost;
+    return { ...g, have, pct: +g.cost ? have / +g.cost : 1 };
+  });
+  return { sales, inAll, inYear, outAll, outYear, profit, profitYear: inYear - outYear, tax, ready, goals };
+}
+function renderBusiness() {
+  const d = BK.data, t = bookTotals(), next = t.goals.find(g => !g.done);
+  const tile = (label, value, sub, id) => `<div class="bktile" ${id ? `id="${id}" role="button"` : ''}><small>${esc(label)}</small><b style="${value < 0 ? 'color:var(--del)' : ''}">${esc(money(value))}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
+  // earnings grouped by month, newest first
+  const byMonth = new Map();
+  t.sales.slice().sort((a, b) => b.month.localeCompare(a.month) || String(a.game).localeCompare(String(b.game))).forEach(s => { if (!byMonth.has(s.month)) byMonth.set(s.month, []); byMonth.get(s.month).push(s); });
+  const monthsShown = [...byMonth.entries()].slice(0, BK.showAll ? 999 : 6);
+  const gameName = g => { const x = String(g || ''); return x ? x.charAt(0).toUpperCase() + x.slice(1) : 'Game'; };
+  const auto = BK.auto, autoNote = !auto ? 'Not set up yet' : `Pulled ${timeAgo(auto.checkedAt)}${['apple', 'google'].some(k => auto[k]?.error) ? ' · a store answered with an error' : ''}`;
+  $('#business-body').innerHTML = `
+    <div class="bkgrid">
+      ${tile('Profit so far', t.profit, `This year ${esc(money(t.profitYear))}`)}
+      ${tile('Earned so far', t.inAll, `Costs ${esc(money(t.outAll))}`)}
+      ${tile('Set aside for taxes', t.tax, `${Math.round((d.taxRate ?? 0.25) * 100)}% · <span class="linkbtn">change</span>`, 'bk-tax')}
+      ${tile('Ready for goals', t.ready, next ? `Next: ${esc(next.name)}` : 'Every goal is done')}
+    </div>
+    <div class="hint" style="margin:-2px 4px 0">The tax amount is a rough cushion, not tax advice: ask a tax preparer what's right for you.</div>
+
+    <h3 class="sec-h" style="display:flex;align-items:center">Goals<button class="linkbtn" id="bk-addgoal" style="margin-left:auto">${ic('plus')} Add</button></h3>
+    <div class="card">${t.goals.map((g, i) => `<button class="srcrow keyrow bkgoal" data-g="${i}" style="display:block;text-align:left">
+        <div style="display:flex;align-items:center;gap:8px"><span class="ico" style="color:${g.done ? 'var(--add)' : 'var(--muted)'}">${ic(g.done ? 'check' : 'clock')}</span>
+          <b style="flex:1;min-width:0;${g.done ? 'text-decoration:line-through;opacity:.7' : ''}">${esc(g.name)}</b>
+          <span class="meta mono">${g.cost == null || g.cost === '' ? 'price?' : g.done ? 'done' : !+g.cost ? 'free' : `${esc(moneyShort(g.have))} / ${esc(moneyShort(g.cost))}`}</span></div>
+        ${g.done || g.pct == null || !+g.cost ? '' : `<div class="pbar"><i style="width:${Math.round(g.pct * 100)}%"></i></div>`}
+      </button>`).join('') || '<div class="empty">No goals yet</div>'}</div>
+
+    <h3 class="sec-h" style="display:flex;align-items:center">Earnings<button class="linkbtn" id="bk-addsale" style="margin-left:auto">${ic('plus')} Add</button></h3>
+    ${monthsShown.length ? monthsShown.map(([m, rows]) => `<div class="sub-h" style="display:flex"><span style="flex:1">${esc(monthName(m))}</span><span class="mono">${esc(money(rows.reduce((n, s) => n + (+s.amount || 0), 0)))}</span></div>
+      <div class="card">${rows.map(s => `<button class="srcrow keyrow bksale" data-s="${esc(s.id)}">
+        <span class="ico">${ic(s.store === 'apple' ? 'bolt' : s.store === 'google' ? 'play' : 'tag')}</span>
+        <div class="rmain"><div class="rname">${esc(gameName(s.game))} · ${esc(STORES[s.store] || s.store)}</div>
+          <div class="rsub"><span class="meta">${s.units ? `${s.units} sold · ` : ''}${s.auto ? `from the store${s.estimated ? ', estimated in dollars' : ''}` : 'typed in'}${s.note ? ' · ' + esc(s.note) : ''}</span></div></div>
+        <span class="mono" style="white-space:nowrap">${s.estimated ? '≈' : ''}${esc(money(s.amount))}</span></button>`).join('')}</div>`).join('')
+      : '<div class="card"><div class="empty">No earnings yet. Add them from each store’s payments page, or set up automatic earnings below.</div></div>'}
+    ${byMonth.size > 6 ? `<button class="linkbtn" id="bk-more" style="margin:2px 4px">${BK.showAll ? 'Show fewer months' : `Show all ${byMonth.size} months`}</button>` : ''}
+
+    <h3 class="sec-h" style="display:flex;align-items:center">Costs<button class="linkbtn" id="bk-addcost" style="margin-left:auto">${ic('plus')} Add</button></h3>
+    <div class="card">${(d.costs || []).slice().sort((a, b) => (b.date || '9').localeCompare(a.date || '9')).map(c => `<button class="srcrow keyrow bkcost" data-c="${esc(c.id)}">
+        <span class="ico">${ic('tag')}</span>
+        <div class="rmain"><div class="rname">${esc(c.what)}</div><div class="rsub"><span class="meta">${c.date ? esc(new Date(c.date + 'T12:00').toLocaleDateString()) : '<span style="color:var(--mod)">no date yet</span>'} · ${esc(c.category || 'Other')}${c.repeats && c.repeats !== 'once' ? ' · ' + esc(c.repeats) : ''}</span></div></div>
+        <span class="mono" style="white-space:nowrap">${esc(money(c.amount))}</span></button>`).join('') || '<div class="empty">No costs yet</div>'}</div>
+
+    <h3 class="sec-h">Automatic earnings</h3>
+    <div class="card"><button class="srcrow keyrow" id="bk-setup"><span class="ico">${ic('refresh')}</span>
+      <div class="rmain"><div class="rname">From App Store Connect and Google Play</div><div class="rsub"><span class="meta" id="bk-autonote">${esc(autoNote)}</span></div></div>${ic('chevron')}</button></div>
+    <div class="hint">Earnings you type for a month, game and store replace the automatic ones for the same month, game and store.</div>`;
+  $('#bk-tax').onclick = async () => {
+    const v = await ask({ title: 'Tax set-aside, in percent', message: 'A share of profit to keep for taxes. Ask a tax preparer what fits you.', input: String(Math.round((d.taxRate ?? 0.25) * 100)), ok: 'Save' });
+    if (v == null) return;
+    const n = +String(v).replace(/[^0-9.]/g, '');
+    if (!(n >= 0 && n <= 90)) return toast('A number from 0 to 90', 'err');
+    saveBooks(x => { x.taxRate = n / 100; }, `Tax set-aside ${n}%`);
+  };
+  $('#bk-addgoal').onclick = () => editGoal(null);
+  $('#bk-addsale').onclick = () => editSale(null);
+  $('#bk-addcost').onclick = () => editCost(null);
+  if ($('#bk-more')) $('#bk-more').onclick = () => { BK.showAll = !BK.showAll; renderBusiness(); };
+  document.querySelectorAll('.bkgoal').forEach(b => b.onclick = () => editGoal(+b.dataset.g));
+  document.querySelectorAll('.bksale').forEach(b => b.onclick = () => editSale(t.sales.find(s => s.id === b.dataset.s)));
+  document.querySelectorAll('.bkcost').forEach(b => b.onclick = () => editCost(d.costs.find(c => c.id === b.dataset.c)));
+  $('#bk-setup').onclick = booksSetupSheet;
+}
+// change the books: read the newest copy, apply the change, save it in one commit (so another phone's edits stay)
+async function saveBooks(change, message) {
+  toast('Saving…');
+  try {
+    const fresh = JSON.parse(await readText(booksFull(), 'books.json'));
+    change(fresh);
+    await commitTexts(booksFull(), BK.branch, { 'books.json': JSON.stringify(fresh, null, 2) + '\n' }, message);
+    BK.data = fresh; toast('Saved', 'ok');
+  } catch (e) { toast("Couldn't save: " + e.message, 'err'); }
+  if (S.screen === 'business') renderBusiness();
+}
+const bkField = (id, label, html) => `<div class="pathin"><label for="${id}">${label}</label>${html}</div>`;
+function editGoal(i) {
+  const g = i == null ? { name: '', cost: '', why: '', done: false } : BK.data.goals[i], n = BK.data.goals.length;
+  openSheet(`<div class="sh-title">${i == null ? 'New goal' : 'Goal'}</div><div style="padding:0 10px 8px">
+    <div class="card" style="margin:0 0 8px">
+      ${bkField('bg-name', 'Goal', `<input id="bg-name" value="${esc(g.name)}" placeholder="P.O. box" style="font-family:inherit">`)}
+      ${bkField('bg-cost', 'Cost $', `<input id="bg-cost" type="number" inputmode="decimal" step="0.01" min="0" value="${g.cost == null ? '' : esc(g.cost)}" placeholder="Leave empty if you don't know yet">`)}
+      ${bkField('bg-why', 'Why', `<input id="bg-why" value="${esc(g.why || '')}" placeholder="What it helps with" style="font-family:inherit">`)}
+    </div>
+    <label class="tog"><input type="checkbox" id="bg-done" ${g.done ? 'checked' : ''}><span><b>Done</b><small>Bought or set up. Log what it cost under Costs too.</small></span></label>
+    <button class="btn" id="bg-save" style="margin:8px 0">Save</button>
+    ${i == null ? '' : `<div class="row2"><button class="btn ghost" id="bg-up" ${i ? '' : 'disabled'}>Sooner</button><button class="btn ghost" id="bg-down" ${i < n - 1 ? '' : 'disabled'}>Later</button></div>
+      <button class="btn ghost danger" id="bg-del" style="margin:8px 0 0">${ic('trash')}Remove this goal</button>`}</div>`);
+  $('#bg-save').onclick = () => {
+    const name = $('#bg-name').value.trim(), c = $('#bg-cost').value.trim();
+    if (!name) return toast('Name the goal', 'err');
+    const v = { name, cost: c === '' ? null : Math.max(0, +c), why: $('#bg-why').value.trim(), done: $('#bg-done').checked };
+    closeSheet();
+    saveBooks(x => { if (i == null) x.goals.push({ id: bkId(), ...v }); else { const at = x.goals.findIndex(y => y.id === g.id); if (at >= 0) Object.assign(x.goals[at], v); } }, `Goal: ${name}`);
+  };
+  if (i != null) {
+    const move = dir => { closeSheet(); saveBooks(x => { const a = x.goals.findIndex(y => y.id === g.id), b = a + dir; if (a >= 0 && b >= 0 && b < x.goals.length) [x.goals[a], x.goals[b]] = [x.goals[b], x.goals[a]]; }, `Goal order: ${g.name}`); };
+    $('#bg-up').onclick = () => move(-1); $('#bg-down').onclick = () => move(1);
+    $('#bg-del').onclick = async () => { closeSheet(); if (await ask({ title: `Remove “${g.name}”?`, ok: 'Remove', danger: true })) saveBooks(x => { x.goals = x.goals.filter(y => y.id !== g.id); }, `Remove goal: ${g.name}`); };
+  }
+}
+function editSale(s) {
+  const games = [...new Set([...(BK.data.sales || []).map(x => x.game), ...bookSales().map(x => x.game)].filter(Boolean))];
+  const last = new Date(); last.setDate(1); last.setMonth(last.getMonth() - 1);
+  const v = s || { month: `${last.getFullYear()}-${String(last.getMonth() + 1).padStart(2, '0')}`, game: games[0] || '', store: 'apple', units: '', amount: '', note: '' };
+  const fromStore = s?.auto;
+  openSheet(`<div class="sh-title">${!s ? 'Add earnings' : fromStore ? 'From the store' : 'Earnings'}</div><div style="padding:0 10px 8px">
+    ${fromStore ? `<div class="hint" style="margin:0 2px 10px">Pulled from ${esc(STORES[s.store])}${s.estimated ? ', turned into dollars at that month’s exchange rates, so it’s close to what you’re paid' : ''}. To use the exact amount from the store’s payments page, change it and save: your number then replaces this one.</div>`
+      : `<div class="hint" style="margin:0 2px 10px">What the store paid you for this game that month, after its cut: App Store Connect → Payments and Financial Reports, or Play Console → Download reports → Financial.</div>`}
+    <div class="card" style="margin:0 0 8px">
+      ${bkField('bs-month', 'Month', `<input id="bs-month" type="month" value="${esc(v.month)}">`)}
+      ${bkField('bs-game', 'Game', `<input id="bs-game" list="bs-games" value="${esc(v.game)}" placeholder="bugbust" autocapitalize="off" autocorrect="off" spellcheck="false"><datalist id="bs-games">${games.map(g => `<option value="${esc(g)}">`).join('')}</datalist>`)}
+      ${bkField('bs-store', 'Store', `<select id="bs-store" class="field" style="border:0;padding:6px 0;background:none">${Object.entries(STORES).map(([k, l]) => `<option value="${k}" ${k === v.store ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}
+      ${bkField('bs-units', 'Sold', `<input id="bs-units" type="number" inputmode="numeric" step="1" value="${esc(v.units)}" placeholder="How many">`)}
+      ${bkField('bs-amount', 'Paid $', `<input id="bs-amount" type="number" inputmode="decimal" step="0.01" value="${esc(v.amount)}" placeholder="0.00">`)}
+      ${bkField('bs-note', 'Note', `<input id="bs-note" value="${esc(v.note || '')}" placeholder="Optional" style="font-family:inherit">`)}
+    </div>
+    <button class="btn" id="bs-save" style="margin:0 0 8px">Save</button>
+    ${s && !fromStore ? `<button class="btn ghost danger" id="bs-del" style="margin:0">${ic('trash')}Remove</button>` : ''}</div>`);
+  $('#bs-save').onclick = () => {
+    const n = { month: $('#bs-month').value, game: $('#bs-game').value.trim().toLowerCase(), store: $('#bs-store').value, units: Math.round(+$('#bs-units').value || 0), amount: Math.round((+$('#bs-amount').value || 0) * 100) / 100, note: $('#bs-note').value.trim() };
+    if (!/^\d{4}-\d{2}$/.test(n.month)) return toast('Choose the month', 'err');
+    if (!n.game) return toast('Which game?', 'err');
+    closeSheet();
+    saveBooks(x => {
+      x.sales ||= [];
+      const at = s && !fromStore ? x.sales.findIndex(y => y.id === s.id) : -1;
+      if (at >= 0) Object.assign(x.sales[at], n); else x.sales.push({ id: bkId(), ...n });
+    }, `Earnings: ${n.game}, ${STORES[n.store]}, ${n.month}`);
+  };
+  if ($('#bs-del')) $('#bs-del').onclick = async () => { closeSheet(); if (await ask({ title: 'Remove these earnings?', message: `${s.game} · ${STORES[s.store]} · ${monthName(s.month)} · ${money(s.amount)}`, ok: 'Remove', danger: true })) saveBooks(x => { x.sales = x.sales.filter(y => y.id !== s.id); }, `Remove earnings: ${s.game} ${s.month}`); };
+}
+function editCost(c) {
+  const v = c || { date: new Date().toISOString().slice(0, 10), what: '', category: 'Other', amount: '', repeats: 'once', note: '' };
+  openSheet(`<div class="sh-title">${c ? 'Cost' : 'Add a cost'}</div><div style="padding:0 10px 8px">
+    <div class="card" style="margin:0 0 8px">
+      ${bkField('bc-what', 'What', `<input id="bc-what" value="${esc(v.what)}" placeholder="P.O. box" style="font-family:inherit">`)}
+      ${bkField('bc-amount', 'Amount $', `<input id="bc-amount" type="number" inputmode="decimal" step="0.01" min="0" value="${esc(v.amount)}" placeholder="0.00">`)}
+      ${bkField('bc-date', 'Date paid', `<input id="bc-date" type="date" value="${esc(v.date || '')}">`)}
+      ${bkField('bc-cat', 'Kind', `<select id="bc-cat" class="field" style="border:0;padding:6px 0;background:none">${COST_KINDS.map(k => `<option ${k === v.category ? 'selected' : ''}>${k}</option>`).join('')}</select>`)}
+      ${bkField('bc-rep', 'Repeats', `<select id="bc-rep" class="field" style="border:0;padding:6px 0;background:none">${['once', 'monthly', 'yearly'].map(k => `<option value="${k}" ${k === v.repeats ? 'selected' : ''}>${k[0].toUpperCase() + k.slice(1)}</option>`).join('')}</select>`)}
+      ${bkField('bc-note', 'Note', `<input id="bc-note" value="${esc(v.note || '')}" placeholder="Optional" style="font-family:inherit">`)}
+    </div>
+    <div class="hint" style="margin:0 2px 10px">Log a cost each time you pay it: a monthly one gets a line each month.</div>
+    <button class="btn" id="bc-save" style="margin:0 0 8px">Save</button>
+    ${c ? `<button class="btn ghost danger" id="bc-del" style="margin:0">${ic('trash')}Remove</button>` : ''}</div>`);
+  $('#bc-save').onclick = () => {
+    const n = { what: $('#bc-what').value.trim(), amount: Math.round((+$('#bc-amount').value || 0) * 100) / 100, date: $('#bc-date').value, category: $('#bc-cat').value, repeats: $('#bc-rep').value, note: $('#bc-note').value.trim() };
+    if (!n.what) return toast('What was it?', 'err');
+    closeSheet();
+    saveBooks(x => { x.costs ||= []; const at = c ? x.costs.findIndex(y => y.id === c.id) : -1; if (at >= 0) Object.assign(x.costs[at], n); else x.costs.push({ id: bkId(), ...n }); }, `Cost: ${n.what}`);
+  };
+  if ($('#bc-del')) $('#bc-del').onclick = async () => { closeSheet(); if (await ask({ title: `Remove “${c.what}”?`, ok: 'Remove', danger: true })) saveBooks(x => { x.costs = x.costs.filter(y => y.id !== c.id); }, `Remove cost: ${c.what}`); };
+}
+
+// ---- automatic earnings: the books repository's own copies of the store keys, and its workflow ----
+// GitHub doesn't hand organization secrets to private repositories on the free plan, so the books repository keeps
+// its own sealed copies. Only what the import needs.
+const BOOK_KEYS = [
+  { name: 'ASC_KEY_ID', store: 'Apple', help: 'The same App Store Connect key as in Studio → Store keys: its Key ID. The key needs the Admin, Finance or Sales role to read sales.' },
+  { name: 'ASC_ISSUER_ID', store: 'Apple', help: 'Shown above the list of keys in App Store Connect → Users and Access → Integrations.' },
+  { name: 'ASC_KEY_P8', store: 'Apple', file: true, help: 'The AuthKey_….p8 file of that key (the same one you gave the Studio).' },
+  { name: 'APPLE_VENDOR_NUMBER', store: 'Apple', variable: true, help: 'App Store Connect → Payments and Financial Reports: the number shown under your name at the top. Not secret.' },
+  { name: 'PLAY_SERVICE_ACCOUNT_JSON', store: 'Google Play', file: true, help: 'The same service account JSON key as in Studio. Also, in Play Console → Users and permissions → that service account → Account permissions, tick “View financial data” and save.' },
+  { name: 'GOOGLE_REPORTS_BUCKET', store: 'Google Play', variable: true, help: 'Play Console → Download reports → Financial → “Copy Cloud Storage URI”. It looks like gs://pubsite_prod_rev_01234567890. Not secret.' }
+];
+async function loadBooksSetup() {
+  const full = booksFull(), st = { secrets: new Set(), vars: new Map(), workflow: false };
+  try { (await gh(`/repos/${full}/actions/secrets?per_page=100`)).secrets.forEach(x => st.secrets.add(x.name)); } catch {}
+  try { (await gh(`/repos/${full}/actions/variables?per_page=100`)).variables.forEach(x => st.vars.set(x.name, x.value)); } catch {}
+  try { BK.run = (await gh(`/repos/${full}/actions/workflows/books.yml/runs?per_page=1`)).workflow_runs[0] || null; st.workflow = true; } catch { BK.run = null; }
+  BK.setup = st;
+  const have = k => k.variable ? st.vars.has(k.name) : st.secrets.has(k.name);
+  const missing = BOOK_KEYS.filter(k => !have(k)).length;
+  const note = $('#bk-autonote');
+  if (note && S.screen === 'business') {
+    const r = BK.run, running = r && r.status !== 'completed';
+    note.textContent = !st.workflow ? 'The workflow is missing: tap to fix'
+      : running ? 'Pulling now…'
+      : missing === BOOK_KEYS.length ? 'Not set up yet: tap to add the store keys'
+      : `${missing ? `${missing} of ${BOOK_KEYS.length} keys missing · ` : ''}${BK.auto ? `Pulled ${timeAgo(BK.auto.checkedAt)}` : 'Not pulled yet'}${r && r.conclusion === 'failure' ? ' · last pull failed' : ''}${BK.auto && ['apple', 'google'].some(k => BK.auto[k]?.error) ? ' · a store answered with an error' : ''}`;
+  }
+}
+function booksSetupSheet() {
+  const st = BK.setup, full = booksFull(), a = BK.auto;
+  if (!st) return toast('Still checking: try again in a moment');
+  const have = k => k.variable ? st.vars.has(k.name) : st.secrets.has(k.name);
+  const status = k => { const s = a?.[k === 'Apple' ? 'apple' : 'google']; return !s ? '' : s.error ? `<div class="hint bad" style="margin:4px 2px 0">${esc(s.error)}</div>` : s.skipped ? '' : s.note ? `<div class="hint" style="margin:4px 2px 0">${esc(s.note)}</div>` : ''; };
+  let html = `<div class="sh-title">Automatic earnings</div><div style="padding:0 10px 8px">
+    <div class="hint" style="margin:0 2px 10px">Once a month's reports are out, the books repository pulls what each store paid for each game: on the 6th and 20th of every month, or when you tap Pull now. Its keys are separate copies, sealed on this phone: GitHub doesn't share the Studio's keys with private repositories on the free plan.</div>`;
+  let group = '';
+  BOOK_KEYS.forEach((k, i) => {
+    if (k.store !== group) { if (group) html += `</div>${status(group)}`; group = k.store; html += `<div class="sub-h">${esc(group)}</div><div class="card" style="margin:0">`; }
+    const h = have(k);
+    html += `<button class="srcrow keyrow" data-bk="${i}"><span class="ico" style="color:${h ? 'var(--add)' : 'var(--del)'}">${ic(h ? 'check' : 'x')}</span>
+      <div class="rmain"><div class="rname mono">${esc(k.name)}</div><div class="rsub"><span class="meta">${h ? (k.variable ? esc(st.vars.get(k.name)) : 'Set') : 'Missing'}</span></div></div>${ic('chevron')}</button>`;
+  });
+  html += `</div>${status(group)}
+    ${st.workflow ? `<button class="btn" id="bk-pull" style="margin:12px 0 8px">${ic('play')}Pull now</button>` : `<button class="btn" id="bk-wf" style="margin:12px 0 8px">${ic('upload')}Add the workflow</button>`}
+    ${BK.run ? `<a class="btn ghost" href="${esc(BK.run.html_url)}" target="_blank" rel="noopener" style="margin:0">Last pull: ${esc(BK.run.status === 'completed' ? (BK.run.conclusion === 'success' ? 'worked' : BK.run.conclusion) : 'running')}, ${esc(timeAgo(BK.run.created_at))}</a>` : ''}
+    </div>`;
+  openSheet(html);
+  $('#sheet').querySelectorAll('[data-bk]').forEach(b => b.onclick = () => editBookKey(BOOK_KEYS[+b.dataset.bk]));
+  if ($('#bk-pull')) $('#bk-pull').onclick = async () => {
+    try { await gh(`/repos/${full}/actions/workflows/books.yml/dispatches`, { method: 'POST', body: JSON.stringify({ ref: BK.branch }) }); closeSheet(); toast('Pulling. It takes about a minute: tap ↻ then.', 'ok'); setTimeout(loadBooksSetup, 4000); }
+    catch (e) { toast("Couldn't start it: " + e.message, 'err'); }
+  };
+  if ($('#bk-wf')) $('#bk-wf').onclick = async () => {
+    try {
+      const files = {};
+      for (const [from, to] of [['books/books.yml', '.github/workflows/books.yml'], ['books/books.mjs', 'tools/books.mjs']]) files[to] = await (await fetch(from, { cache: 'no-store' })).text();
+      await commitTexts(full, BK.branch, files, 'Add the earnings workflow'); closeSheet(); toast('Added', 'ok'); loadBooksSetup();
+    } catch (e) { toast("Couldn't add it: " + e.message + (e.status === 404 || e.status === 422 ? ' (your token needs the workflow scope)' : ''), 'err'); }
+  };
+}
+function editBookKey(k) {
+  const full = booksFull();
+  openSheet(`<div class="sh-title mono">${esc(k.name)}</div>
+    <div style="padding:0 10px 8px">
+      <div class="hint" style="margin:0 2px 10px">${esc(k.help)}</div>
+      <textarea id="bk-val" class="field mono" rows="${k.file ? 6 : 2}" placeholder="${k.file ? 'Paste it, or pick the file below' : 'Value'}" autocapitalize="off" autocorrect="off" spellcheck="false" style="margin-bottom:8px">${k.variable ? esc(BK.setup?.vars.get(k.name) || '') : ''}</textarea>
+      ${k.file ? `<button class="btn ghost" id="bk-file" style="margin:0 0 8px">${ic('file')}Use a file</button>` : ''}
+      <button class="btn" id="bk-save" style="margin:0">${ic(k.variable ? 'check' : 'lock')}${k.variable ? 'Save' : 'Encrypt and save'}</button>
+    </div>`);
+  if (k.file) $('#bk-file').onclick = async () => { const [f] = await pickFiles(k.name === 'ASC_KEY_P8' ? '.p8,text/plain,*/*' : '.json,application/json'); $('#bk-val').value = await f.text(); toast(`Loaded ${f.name}`); };
+  $('#bk-save').onclick = async () => {
+    let v = $('#bk-val').value; if (!k.file) v = v.trim();
+    if (!v) return toast('Add a value', 'err');
+    if (k.name === 'PLAY_SERVICE_ACCOUNT_JSON') { try { if (!JSON.parse(v).private_key) throw 0; } catch { return toast("That isn't a service account's JSON key", 'err'); } }
+    if (k.name === 'ASC_KEY_P8' && !/BEGIN PRIVATE KEY/.test(v)) return toast("That isn't a .p8 key (it starts with -----BEGIN PRIVATE KEY-----)", 'err');
+    if (k.name === 'GOOGLE_REPORTS_BUCKET' && !/pubsite_prod/.test(v)) return toast('Copy the Cloud Storage URI from Play Console → Download reports → Financial', 'err');
+    if (k.name === 'APPLE_VENDOR_NUMBER' && !/^\d{6,12}$/.test(v)) return toast('The vendor number is only digits', 'err');
+    const b = $('#bk-save'); b.disabled = true; b.innerHTML = '<div class="spin"></div>Saving';
+    try {
+      if (k.variable) await putVariable(full, k.name, v); else await putSecret(`/repos/${full}`, k.name, v);
+      toast(`Saved ${k.name}`, 'ok'); await loadBooksSetup(); booksSetupSheet();
+    } catch (e) { b.disabled = false; b.innerHTML = 'Save'; toast("Couldn't save: " + e.message, 'err'); }
+  };
 }
 
 /* ---- Studio setup ---- */
@@ -5196,7 +5554,7 @@ $('#btn-back').onclick = async () => {
     case 'relnew': showReleases(); break;
     case 'run': clearTimeout(S.runT); S.runId = null; showActions(); break;
     case 'secrets': showBrowser(); break;
-    case 'studio': case 'newgame': case 'convert': showRepos(); break;
+    case 'studio': case 'newgame': case 'convert': case 'business': showRepos(); break;
     case 'release': clearTimeout(REL.runT); showBrowser(); break;
     case 'shots': go('release'); setHeader('Release', S.repo.name, [{ icon: 'refresh', label: 'Refresh', fn: showRelease }]); renderRelease(); break;
     case 'brief': showBrowser(); break;

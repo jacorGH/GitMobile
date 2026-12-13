@@ -67,6 +67,11 @@ Editing code on an iPhone (in Textastic or similar) is easy. Getting a project w
   iPhone and Android apps and the website, made from your app-starter template and linked with every secret
 - **Release screen** (in a game's private repository): store listing in every language, screenshots, icons, version,
   and one-tap buttons for TestFlight, App Review, Android builds, Google Play listing, testing tracks and production
+- **Business** (Studio → Business): earnings from each game by month and store, costs, a tax set-aside, and goals
+  that the profit fills one at a time (P.O. box, LLC, renewals…). Kept in a private repository on your account,
+  `studio-books`, made on first use. Earnings can be typed in, and its own workflow (`books/books.yml` and
+  `books/books.mjs` here, copied into that repository) pulls what App Store Connect and Google Play paid on the 6th
+  and 20th of each month, once its store keys are added on the Automatic earnings sheet.
 - **Screenshots** (Release → Screenshots): pick the iPhone's own screenshots and GitMobile makes Apple's 6.3″ (required)
   and 6.9″ sizes and the Google Play copies (status bar painted over or cut off, at most 2:1), lets you reorder and adjust them,
   and saves them into the game. It shows what each store still needs, and makes the Google Play icon from the app icon
